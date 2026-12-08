@@ -114,11 +114,12 @@ components:
               source: {type: string, enum: [tester, system, communication, unknown]}
         coverage:
           type: object
-          required: [code, component, system]
+          required: [code, component, system, model]
           properties:
             code: {$ref: '#/components/schemas/CoverageMeasure'}
             component: {$ref: '#/components/schemas/CoverageMeasure'}
             system: {$ref: '#/components/schemas/CoverageMeasure'}
+            model: {$ref: '#/components/schemas/CoverageMeasure'}
   responses:
     Error:
       description: Testing interface error
