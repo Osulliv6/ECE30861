@@ -304,7 +304,7 @@ export function createTesterInterface({timeoutMs = CALL_TIMEOUT_MS, suite = SUIT
           code:await codeCoverage(session.target, body.session_id, timeoutMs),
           component:podCoverage(podSpec.components, results),
           system:podCoverage(podSpec.acceptance_criteria, results),
-          model:{covered:null, total:null, basis:'Unavailable: model items and their test mappings have not been defined.'},
+          model:podCoverage(podSpec.model, results),
         };
         session.report = {...report(), coverage};
         session.state = 'done';

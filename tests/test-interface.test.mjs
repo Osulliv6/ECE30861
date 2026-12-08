@@ -68,7 +68,7 @@ test('tester runs the full suite against this system once and stores an unchange
   assert.ok(report.results.every(x => x.outcome === 'pass' && x.message.trim()), JSON.stringify(report.results.filter(x => x.outcome !== 'pass')));
   for (const key of ['code', 'component', 'system', 'model']) assert.ok(report.coverage[key].basis.trim(), key);
   assert.deepEqual([report.coverage.system.covered, report.coverage.system.total], [10, 13]);
-  assert.deepEqual([report.coverage.model.covered, report.coverage.model.total], [null, null]);
+  assert.deepEqual([report.coverage.model.covered, report.coverage.model.total], [2, 3]);
   assert.equal((await post(`${base}/tester/test/run`, {session_id})).status, 409);
   assert.deepEqual(await (await fetch(`${base}/tester/test/report?session_id=${session_id}`)).json(), report);
 });

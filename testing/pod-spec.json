@@ -3,6 +3,14 @@
     "basis": "Unavailable: the pod specification defines requirements and acceptance criteria but does not provide a separate component inventory.",
     "items": null
   },
+  "model": {
+    "basis": "Pod F workflow model, section 3.2: externally observable completed, invalid-input, and processing-failure outcomes exercised by mapped tests. Internal transitions are not observable via the common API; executed tests include failures and errors.",
+    "items": {
+      "completed": ["T-03", "T-06", "T-07", "T-08"],
+      "invalid_input_error": ["T-09", "T-10", "T-11", "T-12", "T-13"],
+      "processing_failure": []
+    }
+  },
   "acceptance_criteria": {
     "basis": "Pod Intra-Pod Specification, Section 4; mapped to shared tester cases that exercise each criterion. A mapped case counts as covered when it runs (pass, fail, or error); skipped cases do not count.",
     "items": {

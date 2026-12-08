@@ -190,7 +190,7 @@ The suite checks:
 
 DOCX and PDF tests are skipped when the target's `/formats` doesn't list that format.
 
-System coverage maps the pod's 13 acceptance criteria to shared tests in `testing/pod-spec.json`. An item counts as exercised if a mapped test runs, including a failure or error; this is not proof that the criterion passed, and human review or inspection may still be required. Component and model coverage are unavailable until their inventories and test mappings are defined. Code coverage is supplied by the target system.
+System coverage maps the pod's 13 acceptance criteria to shared tests in `testing/pod-spec.json`. Model coverage maps three externally observable outcomes from the pod's workflow model; internal state transitions cannot be directly observed through the common API. An item counts as exercised if a mapped test runs, including a failure or error; this is not proof that the criterion or transition passed, and human review or inspection may still be required. Component coverage remains unavailable pending a shared inventory. Code coverage is supplied by the target system.
 
 Both services are described in `openapi/system.yaml` and `openapi/tester.yaml`. CI validates both files on every push. The smoke test also runs the tester against the service's own system.
 
