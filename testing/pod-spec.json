@@ -1,10 +1,24 @@
 {
   "components": {
-    "basis": "Components listed in the pod specification. Unavailable: the pod component list has not been added to testing/pod-spec.json yet.",
+    "basis": "Unavailable: the pod specification defines requirements and acceptance criteria but does not provide a separate component inventory.",
     "items": null
   },
   "acceptance_criteria": {
-    "basis": "Acceptance criteria listed in the pod specification. Unavailable: the pod acceptance criteria have not been added to testing/pod-spec.json yet.",
-    "items": null
+    "basis": "Pod Intra-Pod Specification, Section 4; mapped to shared tester cases that exercise each criterion. A mapped case counts as covered when it runs (pass, fail, or error); skipped cases do not count.",
+    "items": {
+      "AC-01": ["T-03", "T-04", "T-06", "T-07", "T-08", "T-14", "T-15", "T-17", "T-18"],
+      "AC-02": ["T-02", "T-09"],
+      "AC-03": ["T-10", "T-11", "T-16", "T-19"],
+      "AC-04": ["T-03", "T-04", "T-05", "T-06", "T-07", "T-08", "T-14", "T-15", "T-17", "T-18"],
+      "AC-05": ["T-03", "T-04", "T-05", "T-07", "T-14", "T-15", "T-18"],
+      "AC-06": ["T-03", "T-04", "T-07", "T-14", "T-15", "T-18"],
+      "AC-07": ["T-03", "T-04", "T-06", "T-07", "T-08", "T-14", "T-15", "T-17", "T-18"],
+      "AC-08": ["T-06"],
+      "AC-09": [],
+      "AC-10": [],
+      "AC-11": [],
+      "AC-12": ["T-16", "T-19"],
+      "AC-13": ["T-01", "T-02", "T-03", "T-04", "T-05", "T-06", "T-07", "T-08", "T-09", "T-10", "T-11", "T-12", "T-13", "T-14", "T-15", "T-16", "T-17", "T-18", "T-19"]
+    }
   }
 }
