@@ -167,7 +167,7 @@ The course's cross-team testing spec requires each team to deploy a **system** a
 **System** (`testing/system.mjs`):
 - `POST /test/setup` accepts `{"session_id":"…","setup":{}}` and returns 201 with the same ID. It returns 409 for a duplicate ID and 400 for an invalid body.
 - `GET /test/report?session_id=…` returns code coverage (200), or 404 for an unknown session.
-- The project API is stateless, so setup only registers the session. Line coverage isn't instrumented in the deployed service, so `covered` and `total` are `null` and `basis` explains why, as the spec allows.
+- Test setup registers a session and starts Node source coverage. The count includes the API, parser bridge and WCAG engine; it excludes Python, frontend and tester code. Overlapping sessions may include each other's activity.
 
 **Tester** (`testing/tester.mjs`):
 - `POST /tester/test/setup` with `{"target_url":"https://other-team.example/system"}` creates a session (UUID), calls the target's `/test/setup`, and returns 201 when the target is ready. It forwards the target's error status, message, and source.
@@ -190,7 +190,7 @@ The suite checks:
 
 DOCX and PDF tests are skipped when the target's `/formats` doesn't list that format.
 
-Component and system coverage count the components and acceptance criteria listed in the pod specification. Until the pod lists are added to `testing/pod-spec.json`, both are reported as `null` with an explanation. To fill them in, map each pod item ID to the tests that exercise it, for example `"items": {"AC-01": ["T-03", "T-07"]}`.
+System coverage maps the pod's 13 acceptance criteria to shared tests in `testing/pod-spec.json`. Model coverage maps three externally observable outcomes from the pod's workflow model; internal state transitions cannot be directly observed through the common API. Component coverage maps five Team 20 logical components to end-to-end tests; internal execution is inferred, particularly for peer implementations. A test with a pass or fail outcome counts as exercised; skips and errors do not. Exercise coverage is not proof that the criterion or transition passed, and human review or inspection may still be required. Code coverage comes from the target system; our system measures Node API, parser bridge and engine source lines using V8, excluding Python, frontend and tester code. Overlapping sessions can include one another's activity.
 
 Both services are described in `openapi/system.yaml` and `openapi/tester.yaml`. CI validates both files on every push. The smoke test also runs the tester against the service's own system.
 
@@ -317,7 +317,7 @@ The repaired file is returned as base64 in `remediated_file`, with a download na
 ## Known limitations
 
 - **Error-code detail:** Error bodies follow the Phase 2 `{code,message}` shape. The implementation also uses specific codes for malformed requests and parser timeouts; the pod should keep the code list aligned as the shared OpenAPI contract is refined.
-- **Coverage:** `GET /test/report` reports code coverage as `null`, because line instrumentation isn't enabled in the deployed service. Line coverage from the automated suites is measured in CI instead (see [Verification](#verification)). Component and system coverage are `null` until the pod's component and acceptance-criteria lists are added to `testing/pod-spec.json`.
+- **Coverage:** live code coverage measures Node API, parser bridge and engine lines, excluding Python and frontend code. Component, system and model coverage use the mappings in `testing/pod-spec.json`. CI separately measures automated-suite line coverage (see [Verification](#verification)).
 - **PDF analysis:** tagged PDFs are checked for heading order, figure alt text, and table headers from their tags. Other tag roles (lists, reading order compared with visual order, artifacts) aren't evaluated, and an untagged PDF gets one "not tagged" finding rather than per-element findings. Scanned PDFs (images of text) aren't analyzed, and PDF text contrast assumes a white background.
 - **Very large HTML structure:** HTML documents with more than 150,000 elements are rejected with 422 before the full DOM is built. The 10 MiB byte limit still applies separately. The cross-team boundary test requires a valid report at exactly 150,000 elements and a 422 response at 150,001 elements, each within 30 seconds.
 - **Contrast:** HTML contrast covers embedded and inline CSS but not external stylesheets, `var()`, background images or gradients, conditional media queries, or interaction states (see [Contrast from stylesheets](#contrast-from-stylesheets)). DOCX contrast uses run colors against white; paragraph shading isn't read.

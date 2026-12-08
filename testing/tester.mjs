@@ -236,7 +236,7 @@ export const TEAM_EXTENSION_SUITE = [
 // Component and system coverage count pod-defined items exercised by at least one executed test.
 function podCoverage(spec, results) {
   if (!spec.items) return {covered:null, total:null, basis:spec.basis};
-  const executed = new Set(results.filter(r => r.outcome !== 'skip').map(r => r.test_id));
+  const executed = new Set(results.filter(r => r.outcome === 'pass' || r.outcome === 'fail').map(r => r.test_id));
   const items = Object.values(spec.items);
   return {covered:items.filter(tests => tests.some(t => executed.has(t))).length, total:items.length, basis:spec.basis};
 }
@@ -304,6 +304,7 @@ export function createTesterInterface({timeoutMs = CALL_TIMEOUT_MS, suite = SUIT
           code:await codeCoverage(session.target, body.session_id, timeoutMs),
           component:podCoverage(podSpec.components, results),
           system:podCoverage(podSpec.acceptance_criteria, results),
+          model:podCoverage(podSpec.model, results),
         };
         session.report = {...report(), coverage};
         session.state = 'done';
@@ -313,7 +314,7 @@ export function createTesterInterface({timeoutMs = CALL_TIMEOUT_MS, suite = SUIT
         const done = new Set(results.map(r => r.test_id));
         for (const test of suite) if (!done.has(test.id)) results.push({test_id:test.id, outcome:'skip', message:'Not executed because the tester aborted.'});
         const unavailable = {covered:null, total:null, basis:'Unavailable: the tester aborted before measuring coverage.'};
-        session.report = {...report(), coverage:{code:unavailable, component:unavailable, system:unavailable}};
+        session.report = {...report(), coverage:{code:unavailable, component:unavailable, system:unavailable, model:unavailable}};
         session.state = 'aborted';
         throw new TestInterfaceError(500, `The tester aborted: ${e.message}`, 'tester');
       }

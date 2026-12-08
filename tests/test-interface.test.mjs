@@ -48,7 +48,9 @@ test('system report returns code coverage for known sessions only', async () => 
   assert.equal(r.status, 200);
   const body = await r.json();
   assert.equal(body.session_id, 'sys-2');
-  assert.deepEqual([body.coverage.code.covered, body.coverage.code.total], [null, null]);
+  assert.ok(Number.isInteger(body.coverage.code.covered));
+  assert.ok(body.coverage.code.total > 0);
+  assert.ok(body.coverage.code.covered <= body.coverage.code.total);
   assert.ok(body.coverage.code.basis.length > 0);
   assert.equal((await fetch(`${base}/test/report?session_id=nope`)).status, 404);
   assert.equal((await fetch(`${base}/test/report`)).status, 400);
@@ -66,7 +68,11 @@ test('tester runs the full suite against this system once and stores an unchange
   assert.equal(report.target_url, base);
   assert.deepEqual(report.results.map(x => x.test_id), SUITE.map(t => t.id));
   assert.ok(report.results.every(x => x.outcome === 'pass' && x.message.trim()), JSON.stringify(report.results.filter(x => x.outcome !== 'pass')));
-  for (const key of ['code', 'component', 'system']) assert.ok(report.coverage[key].basis.trim(), key);
+  for (const key of ['code', 'component', 'system', 'model']) assert.ok(report.coverage[key].basis.trim(), key);
+  assert.deepEqual([report.coverage.system.covered, report.coverage.system.total], [10, 13]);
+  assert.deepEqual([report.coverage.model.covered, report.coverage.model.total], [2, 3]);
+  assert.deepEqual([report.coverage.component.covered, report.coverage.component.total], [5, 5]);
+  assert.ok(report.coverage.code.covered > 0);
   assert.equal((await post(`${base}/tester/test/run`, {session_id})).status, 409);
   assert.deepEqual(await (await fetch(`${base}/tester/test/report?session_id=${session_id}`)).json(), report);
 });
