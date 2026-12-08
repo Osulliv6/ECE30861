@@ -27,6 +27,15 @@ let base;
 test.before(async () => { base = await listen(createServer({testerOptions:{timeoutMs:2000}})); });
 test.after(async () => Promise.all(servers.map(s => new Promise(resolve => { s.closeAllConnections?.(); s.close(resolve); }))));
 
+test('HTTPS evidence checks remote transport and skips loopback development', async () => {
+  const check = SUITE.find(t => t.id === 'T-20');
+  const api = {get:async () => ({status:200, body:{status:'ok'}})};
+  assert.equal((await check.run(api, {target:'https://example.org'})).outcome, 'pass');
+  assert.equal((await check.run(api, {target:'http://example.org'})).outcome, 'fail');
+  assert.equal((await check.run(api, {target:'http://127.0.0.1:3086'})).outcome, 'skip');
+  await assert.rejects(() => check.run({get:async () => {throw new Error('TLS failure');}}, {target:'https://example.org'}), /TLS failure/);
+});
+
 test('system setup returns the supplied session ID once and rejects invalid or duplicate requests', async () => {
   let r = await post(`${base}/test/setup`, {session_id:'sys-1', setup:{}});
   assert.equal(r.status, 201);
@@ -67,7 +76,7 @@ test('tester runs the full suite against this system once and stores an unchange
   assert.equal(report.session_id, session_id);
   assert.equal(report.target_url, base);
   assert.deepEqual(report.results.map(x => x.test_id), SUITE.map(t => t.id));
-  assert.ok(report.results.every(x => x.outcome === 'pass' && x.message.trim()), JSON.stringify(report.results.filter(x => x.outcome !== 'pass')));
+  assert.ok(report.results.every(x => (x.outcome === 'pass' || (x.test_id === 'T-20' && x.outcome === 'skip')) && x.message.trim()), JSON.stringify(report.results.filter(x => x.outcome !== 'pass')));
   for (const key of ['code', 'component', 'system', 'model']) assert.ok(report.coverage[key].basis.trim(), key);
   assert.deepEqual([report.coverage.system.covered, report.coverage.system.total], [10, 13]);
   assert.deepEqual([report.coverage.model.covered, report.coverage.model.total], [2, 3]);

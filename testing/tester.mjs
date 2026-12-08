@@ -183,6 +183,16 @@ export const SUITE = [
     if (atLimitMs >= 30_000 || overMs >= 30_000) return fail(`Boundary requests exceeded 30 seconds (${atLimitMs} ms, ${overMs} ms).`);
     return pass(`150,000 elements returned a report in ${atLimitMs} ms; 150,001 returned 422 in ${overMs} ms.`);
   }},
+  {id:'T-20', name:'Target service uses HTTPS with a valid certificate', run:async (api, ctx) => {
+    const target = new URL(ctx.target);
+    if (target.protocol !== 'https:') {
+      if (['localhost', '127.0.0.1', '[::1]'].includes(target.hostname)) return skip('Local development target uses HTTP; deployed HTTPS must be inspected separately.');
+      return fail('The target URL uses HTTP instead of HTTPS.');
+    }
+    const response = await api.get('/health');
+    if (response.status !== 200) return unexpected(response, 'HTTP 200 over HTTPS');
+    return pass('Connected to the target over HTTPS with certificate validation; other clients and redirects require separate inspection.');
+  }},
 ];
 
 // Extra cases maintained by this team. They exercise WCAG behavior that is useful
@@ -291,7 +301,7 @@ export function createTesterInterface({timeoutMs = CALL_TIMEOUT_MS, suite = SUIT
       const session = lookup(body?.session_id);
       if (session.state !== 'ready') throw new TestInterfaceError(409, `Session "${body.session_id}" has already been run.`, 'tester');
       session.state = 'running';
-      const api = client(session.target, timeoutMs), ctx = {formats:null}, results = [];
+      const api = client(session.target, timeoutMs), ctx = {formats:null, target:session.target}, results = [];
       const report = () => ({session_id:body.session_id, target_url:session.target, results});
       try {
         for (const test of suite) {

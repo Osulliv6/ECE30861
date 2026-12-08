@@ -18,7 +18,7 @@
     }
   },
   "acceptance_criteria": {
-    "basis": "Pod Intra-Pod Specification, Section 4; mapped to shared tester cases that exercise each criterion. Pass or fail outcomes count as exercised; skipped and error outcomes do not.",
+    "basis": "Pod Intra-Pod Specification, Section 4; mapped tester cases exercise aspects of each criterion, not necessarily all its requirements. AC-11 checks only this tester's HTTPS connection, not every client. Pass or fail outcomes count as exercised; skipped and error outcomes do not.",
     "items": {
       "AC-01": ["T-03", "T-04", "T-06", "T-07", "T-08", "T-14", "T-15", "T-17", "T-18"],
       "AC-02": ["T-02", "T-09"],
@@ -30,7 +30,7 @@
       "AC-08": ["T-06"],
       "AC-09": [],
       "AC-10": [],
-      "AC-11": [],
+      "AC-11": ["T-20"],
       "AC-12": ["T-16", "T-19"],
       "AC-13": ["T-01", "T-02", "T-03", "T-04", "T-05", "T-06", "T-07", "T-08", "T-09", "T-10", "T-11", "T-12", "T-13", "T-14", "T-15", "T-16", "T-17", "T-18", "T-19"]
     }
