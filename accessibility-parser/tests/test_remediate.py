@@ -114,6 +114,19 @@ def test_contrast_repair_does_not_report_a_fix_for_currentcolor_background(tmp_p
     assert result['before'] == result['after']
 
 
+def test_contrast_repair_targets_the_inline_element_with_faint_text(tmp_path):
+    page = """<html lang="en"><head><title>T</title></head><body>
+    <p id="paragraph" style="color:black">Normal <span style="color:#aaa">Faint</span> Normal again</p>
+    </body></html>"""
+    result, dst = run(tmp_path, 'inline.html', page)
+    assert criteria(result['changes']) == ['1.4.3']
+    items = {item['text']: item for item in result['after']['elements'] if item['type'] == 'text'}
+    assert items['Normal']['color'] == items['Normal again']['color'] == '#000000'
+    assert contrast_ratio(parse_color(items['Faint']['color']), parse_color('white')) >= 4.5
+    assert '<p id="paragraph" style="color:black">' in dst.read_text()
+    assert remediate(dst, tmp_path / 'second.html')['changes'] == []
+
+
 def test_large_text_only_needs_three_to_one(tmp_path):
     page = '<!doctype html><html lang="en"><head><title>T</title></head><body><h1 style="color: #aaaaaa">Big</h1></body></html>'
     result, _ = run(tmp_path, 'page.html', page)

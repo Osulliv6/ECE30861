@@ -122,6 +122,24 @@ def _set_inline_color(tag, color: str, important: bool):
     tag['style'] = f'{style}; {declaration}' if style else declaration
 
 
+def _html_contrast_targets(soup):
+    from bs4 import Comment
+
+    excluded = ['script', 'style', 'template', 'noscript', 'head']
+    boundaries = TEXT_TAGS + excluded + ['table']
+    groups = {}
+    for node in soup.find_all(string=True):
+        if isinstance(node, Comment) or not node.strip():
+            continue
+        block = node.find_parent(boundaries)
+        if block is None or block.name not in TEXT_TAGS or block.find_parent(excluded):
+            continue
+        tag = node.parent
+        _, parts = groups.setdefault(id(tag), (tag, []))
+        parts.append(str(node))
+    return ((tag, _clean(' '.join(parts))) for tag, parts in groups.values())
+
+
 def _remediate_html(src: Path, dst: Path, plan: Plan):
     from bs4 import BeautifulSoup
     raw = src.read_text(encoding='utf-8-sig')
@@ -131,12 +149,9 @@ def _remediate_html(src: Path, dst: Path, plan: Plan):
 
     # Contrast fixes are computed against the original styles, then applied.
     contrast = []
-    for tag in soup.find_all(TEXT_TAGS):
-        if tag.find_parent(['script', 'style', 'template', 'noscript']):
-            continue
-        text = _clean(tag.get_text(' ', strip=True))
+    for tag, text in _html_contrast_targets(soup):
         style = styles.text_style(tag)
-        if not text or 'color' not in style:
+        if 'color' not in style:
             continue
         background_color = styles.declared(tag, 'background-color')
         if background_color and background_color[0].lower() == 'currentcolor':
