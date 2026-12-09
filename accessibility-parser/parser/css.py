@@ -14,6 +14,7 @@ gradients, pseudo-elements, and layout-dependent effects such as positioning.
 from __future__ import annotations
 
 import colorsys
+import math
 import re
 from typing import Any
 
@@ -22,7 +23,7 @@ from typing import Any
 NAMED_COLORS = {
     'black': '000000', 'white': 'ffffff', 'red': 'ff0000', 'green': '008000', 'blue': '0000ff',
     'gray': '808080', 'grey': '808080', 'silver': 'c0c0c0', 'yellow': 'ffff00', 'orange': 'ffa500',
-    'purple': '800080', 'navy': '000080', 'maroon': '800000', 'teal': '008080', 'olive': '808000',
+    'purple': '800080', 'rebeccapurple': '663399', 'navy': '000080', 'maroon': '800000', 'teal': '008080', 'olive': '808000',
     'lime': '00ff00', 'aqua': '00ffff', 'cyan': '00ffff', 'fuchsia': 'ff00ff', 'magenta': 'ff00ff',
     'darkgray': 'a9a9a9', 'darkgrey': 'a9a9a9', 'dimgray': '696969', 'dimgrey': '696969',
     'lightgray': 'd3d3d3', 'lightgrey': 'd3d3d3', 'gainsboro': 'dcdcdc', 'whitesmoke': 'f5f5f5',
@@ -44,14 +45,28 @@ NAMED_COLORS = {
 _NUM = r'([+-]?(?:\d+\.?\d*|\.\d+))'
 
 
+_CSS_NUMBER = r'[+-]?(?:[0-9]*\.[0-9]+|[0-9]+)(?:e[+-]?[0-9]+)?'
+
+
 def _channel(token: str, scale: float = 255) -> float | None:
-    token = token.strip()
-    try:
-        if token.endswith('%'):
-            return max(0.0, min(1.0, float(token[:-1]) / 100)) * scale
-        return max(0.0, min(scale, float(token)))
-    except ValueError:
+    match = re.fullmatch(rf'({_CSS_NUMBER})(%?)', token.strip())
+    if not match:
         return None
+    value = float(match[1])
+    if match[2]:
+        return max(0.0, min(1.0, value / 100)) * scale
+    return max(0.0, min(scale, value))
+
+
+def _hue(token: str) -> float | None:
+    match = re.fullmatch(rf'({_CSS_NUMBER})(deg|grad|rad|turn)?', token)
+    if not match:
+        return None
+    value = float(match[1])
+    if not math.isfinite(value):
+        return None
+    full_turn = {None: 360, 'deg': 360, 'grad': 400, 'rad': math.tau, 'turn': 1}[match[2]]
+    return (value % full_turn) / full_turn
 
 
 def parse_color(value: Any) -> tuple[float, float, float, float] | None:
@@ -70,28 +85,38 @@ def parse_color(value: Any) -> tuple[float, float, float, float] | None:
             h = ''.join(c * 2 for c in h)
         alpha = int(h[6:8], 16) / 255 if len(h) == 8 else 1.0
         return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), alpha)
-    m = re.fullmatch(r'(rgba?|hsla?)\((.*)\)', v)
+    m = re.fullmatch(r'(rgba?|hsla?)\((.*)\)', v, re.S)
     if not m:
         return None
-    parts = [p for p in re.split(r'[\s,/]+', m.group(2).strip()) if p]
-    if len(parts) not in (3, 4):
-        return None
-    alpha = _channel(parts[3], 1) if len(parts) == 4 else 1.0
+    rgb_function = m[1].startswith('rgb')
+    contents = m[2]
+    legacy = ',' in contents
+    if legacy:
+        parts = [p.strip() for p in contents.split(',')]
+        if len(parts) not in (3, 4) or '/' in contents:
+            return None
+        channels, alpha_token = parts[:3], parts[3] if len(parts) == 4 else '1'
+        percentages = [p.endswith('%') for p in channels]
+        if rgb_function and any(percentages) and not all(percentages):
+            return None
+        if not rgb_function and not all(percentages[1:]):
+            return None
+    else:
+        components, slash, tail = contents.partition('/')
+        channels, alpha_token = components.split(), tail if slash else '1'
+        if len(channels) != 3:
+            return None
+    alpha = _channel(alpha_token, 1)
     if alpha is None:
         return None
-    if m.group(1).startswith('rgb'):
-        rgb = [_channel(p) for p in parts[:3]]
-        if any(c is None for c in rgb):
-            return None
-        return (*rgb, alpha)
-    try:
-        hue = float(re.sub(r'deg$', '', parts[0])) % 360 / 360
-    except ValueError:
+    if rgb_function:
+        rgb = [_channel(p) for p in channels]
+        return (*rgb, alpha) if all(c is not None for c in rgb) else None
+    hue = _hue(channels[0])
+    sat, light = (_channel(p, 100) for p in channels[1:])
+    if hue is None or sat is None or light is None:
         return None
-    sat, light = _channel(parts[1], 1), _channel(parts[2], 1)
-    if sat is None or light is None:
-        return None
-    r, g, b = colorsys.hls_to_rgb(hue, light, sat)
+    r, g, b = colorsys.hls_to_rgb(hue, light / 100, sat / 100)
     return (r * 255, g * 255, b * 255, alpha)
 
 

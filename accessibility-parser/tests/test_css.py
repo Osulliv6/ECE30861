@@ -192,7 +192,7 @@ def test_heading_font_size_overrides_user_agent_default(tmp_path, declaration, e
     ("p {background: url(x) white; background-image: none}", "", "#ffffff"),
     ("p {background: white; background-image: url(x)}", "", "unknown"),
     ("p {background: url('data:image/png;base64,x') white; background-image: none}", "", "#ffffff"),
-    ("p {background: none no-repeat center / cover rebeccapurple}", "", "unknown"),
+    ("p {background: none no-repeat center / cover oklch(50% 0.1 120)}", "", "unknown"),
     ("p {background: none no-repeat center / cover rgb(0 0 0)}", "", "#000000"),
 ])
 def test_background_components_share_the_cascade(tmp_path, css, inline, expected):
@@ -222,3 +222,21 @@ def test_current_color_and_background_inheritance(tmp_path, css, foreground, bac
     assert item.get("color") == foreground
     assert item.get("background") == background
     assert item.get("contrast_unknown", False) == (foreground is None)
+
+
+@pytest.mark.parametrize("css, expected", [
+    ("hsl(.5turn 100% 50% / 25%)", (0, 255, 255, .25)),
+    ("hsl(200grad, 100%, 50%)", (0, 255, 255, 1)),
+    ("hsl(3.141592653589793rad 100% 50%)", (0, 255, 255, 1)),
+    ("hsl(180 100 50)", (0, 255, 255, 1)),
+    ("rebeccapurple", (102, 51, 153, 1)),
+    ("rgb(255,,0,0)", None),
+    ("rgb(255 0 0 0.5)", None),
+    ("rgb(255, 0, 0 / 0.5)", None),
+    ("rgb(100%, 0, 0)", None),
+    ("rgb(NaN 0 0)", None),
+    ("rgb(2_55 0 0)", None),
+    ("hsl(0, 1, 0.5)", None),
+])
+def test_functional_color_syntax(css, expected):
+    assert parse_color(css) == (pytest.approx(expected) if expected else None)
