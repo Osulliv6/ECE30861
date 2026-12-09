@@ -14,15 +14,18 @@ gradients, pseudo-elements, and layout-dependent effects such as positioning.
 from __future__ import annotations
 
 import colorsys
+import math
 import re
 from typing import Any
+
+from cssselect2 import compile_selector_list
 
 # ---- Colors ------------------------------------------------------------------------------
 
 NAMED_COLORS = {
     'black': '000000', 'white': 'ffffff', 'red': 'ff0000', 'green': '008000', 'blue': '0000ff',
     'gray': '808080', 'grey': '808080', 'silver': 'c0c0c0', 'yellow': 'ffff00', 'orange': 'ffa500',
-    'purple': '800080', 'navy': '000080', 'maroon': '800000', 'teal': '008080', 'olive': '808000',
+    'purple': '800080', 'rebeccapurple': '663399', 'navy': '000080', 'maroon': '800000', 'teal': '008080', 'olive': '808000',
     'lime': '00ff00', 'aqua': '00ffff', 'cyan': '00ffff', 'fuchsia': 'ff00ff', 'magenta': 'ff00ff',
     'darkgray': 'a9a9a9', 'darkgrey': 'a9a9a9', 'dimgray': '696969', 'dimgrey': '696969',
     'lightgray': 'd3d3d3', 'lightgrey': 'd3d3d3', 'gainsboro': 'dcdcdc', 'whitesmoke': 'f5f5f5',
@@ -44,14 +47,28 @@ NAMED_COLORS = {
 _NUM = r'([+-]?(?:\d+\.?\d*|\.\d+))'
 
 
+_CSS_NUMBER = r'[+-]?(?:[0-9]*\.[0-9]+|[0-9]+)(?:e[+-]?[0-9]+)?'
+
+
 def _channel(token: str, scale: float = 255) -> float | None:
-    token = token.strip()
-    try:
-        if token.endswith('%'):
-            return max(0.0, min(1.0, float(token[:-1]) / 100)) * scale
-        return max(0.0, min(scale, float(token)))
-    except ValueError:
+    match = re.fullmatch(rf'({_CSS_NUMBER})(%?)', token.strip())
+    if not match:
         return None
+    value = float(match[1])
+    if match[2]:
+        return max(0.0, min(1.0, value / 100)) * scale
+    return max(0.0, min(scale, value))
+
+
+def _hue(token: str) -> float | None:
+    match = re.fullmatch(rf'({_CSS_NUMBER})(deg|grad|rad|turn)?', token)
+    if not match:
+        return None
+    value = float(match[1])
+    if not math.isfinite(value):
+        return None
+    full_turn = {None: 360, 'deg': 360, 'grad': 400, 'rad': math.tau, 'turn': 1}[match[2]]
+    return (value % full_turn) / full_turn
 
 
 def parse_color(value: Any) -> tuple[float, float, float, float] | None:
@@ -70,28 +87,38 @@ def parse_color(value: Any) -> tuple[float, float, float, float] | None:
             h = ''.join(c * 2 for c in h)
         alpha = int(h[6:8], 16) / 255 if len(h) == 8 else 1.0
         return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), alpha)
-    m = re.fullmatch(r'(rgba?|hsla?)\((.*)\)', v)
+    m = re.fullmatch(r'(rgba?|hsla?)\((.*)\)', v, re.S)
     if not m:
         return None
-    parts = [p for p in re.split(r'[\s,/]+', m.group(2).strip()) if p]
-    if len(parts) not in (3, 4):
-        return None
-    alpha = _channel(parts[3], 1) if len(parts) == 4 else 1.0
+    rgb_function = m[1].startswith('rgb')
+    contents = m[2]
+    legacy = ',' in contents
+    if legacy:
+        parts = [p.strip() for p in contents.split(',')]
+        if len(parts) not in (3, 4) or '/' in contents:
+            return None
+        channels, alpha_token = parts[:3], parts[3] if len(parts) == 4 else '1'
+        percentages = [p.endswith('%') for p in channels]
+        if rgb_function and any(percentages) and not all(percentages):
+            return None
+        if not rgb_function and not all(percentages[1:]):
+            return None
+    else:
+        components, slash, tail = contents.partition('/')
+        channels, alpha_token = components.split(), tail if slash else '1'
+        if len(channels) != 3:
+            return None
+    alpha = _channel(alpha_token, 1)
     if alpha is None:
         return None
-    if m.group(1).startswith('rgb'):
-        rgb = [_channel(p) for p in parts[:3]]
-        if any(c is None for c in rgb):
-            return None
-        return (*rgb, alpha)
-    try:
-        hue = float(re.sub(r'deg$', '', parts[0])) % 360 / 360
-    except ValueError:
+    if rgb_function:
+        rgb = [_channel(p) for p in channels]
+        return (*rgb, alpha) if all(c is not None for c in rgb) else None
+    hue = _hue(channels[0])
+    sat, light = (_channel(p, 100) for p in channels[1:])
+    if hue is None or sat is None or light is None:
         return None
-    sat, light = _channel(parts[1], 1), _channel(parts[2], 1)
-    if sat is None or light is None:
-        return None
-    r, g, b = colorsys.hls_to_rgb(hue, light, sat)
+    r, g, b = colorsys.hls_to_rgb(hue, light / 100, sat / 100)
     return (r * 255, g * 255, b * 255, alpha)
 
 
@@ -167,17 +194,72 @@ def _matching_brace(css: str, start: int) -> int:
 _UNCONDITIONAL_MEDIA = re.compile(r'^\s*(?:only\s+)?(?:all|screen)(?:\s*,\s*(?:only\s+)?(?:all|screen))*\s*$', re.I)
 
 
+# Quoted strings and escapes are consumed whole before looking at separators.
+_CSS_PARTS = re.compile(r"""\\.|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[\s\S]""")
+
+
+def _split_css(text: str, separators: str):
+    """Split at top-level separators, keeping functional values intact."""
+    start, depth = 0, 0
+    for match in _CSS_PARTS.finditer(text):
+        token = match[0]
+        if token in ('(', '['):
+            depth += 1
+        elif token in (')', ']') and depth:
+            depth -= 1
+        elif depth == 0 and len(token) == 1 and token in separators:
+            yield text[start:match.start()]
+            start = match.end()
+    yield text[start:]
+
+
+_BACKGROUND_KEYWORDS = set(
+    'none left right top bottom center auto cover contain repeat no-repeat repeat-x repeat-y '
+    'space round fixed local scroll border-box padding-box content-box'.split()
+)
+_BACKGROUND_LENGTH = re.compile(_NUM + r'(?:%|[a-z]+)?')
+_BACKGROUND_IMAGE = re.compile(r'(?:url|(?:repeating-)?(?:linear|radial|conic)-gradient|'
+                               r'(?:-webkit-)?image-set|image|cross-fade|element|paint)\(')
+
+
+def _background_components(value: str) -> tuple[str, str]:
+    """Extract color and image; preserve unknowns for syntax we cannot evaluate."""
+    value = value.lower()
+    if value in ('inherit', 'initial', 'unset', 'revert', 'revert-layer'):
+        return value, value
+    color, image = 'transparent', 'none'
+    layers = list(_split_css(value, ','))
+    for index, layer in enumerate(layers):
+        for token in filter(None, _split_css(layer, ' \t\r\n\f/')):
+            if _BACKGROUND_IMAGE.match(token):
+                image = token
+            elif token == 'currentcolor' or parse_color(token) is not None:
+                if index != len(layers) - 1:
+                    return value, value
+                color = token
+            elif token not in _BACKGROUND_KEYWORDS and not _BACKGROUND_LENGTH.fullmatch(token):
+                return value, value
+    return color, image
+
+
 def parse_declarations(text: str) -> dict[str, tuple[str, bool]]:
     out = {}
-    for decl in text.split(';'):
+    for decl in _split_css(_strip_comments(text), ';'):
         if ':' not in decl:
             continue
         prop, value = decl.split(':', 1)
         prop, value = prop.strip().lower(), value.strip()
         important = bool(re.search(r'!\s*important\s*$', value, re.I))
         value = re.sub(r'\s*!\s*important\s*$', '', value, flags=re.I).strip()
-        if prop and value:
-            out[prop] = (value, important)
+        if not prop or not value:
+            continue
+        properties = {prop: value}
+        if prop == 'background':
+            color, image = _background_components(value)
+            properties.update({'background-color': color, 'background-image': image})
+        for name, component in properties.items():
+            if important or not out.get(name, ('', False))[1]:
+                out[name] = (component, important)
     return out
 
 
@@ -207,15 +289,7 @@ def parse_rules(css: str) -> list[tuple[str, dict]]:
 
 
 def specificity(selector: str) -> tuple[int, int, int]:
-    s = re.sub(r'"[^"]*"|\'[^\']*\'', '', selector)
-    s = re.sub(r':(?:not|is|has)\(', ' ', s)  # count the argument, not the wrapper
-    s = re.sub(r':where\([^)]*\)', '', s)
-    ids = len(re.findall(r'#[\w-]+', s))
-    classes = len(re.findall(r'\.[\w-]+|\[[^\]]*\]|(?<!:):(?!:)[\w-]+', s))
-    s = re.sub(r'#[\w-]+|\.[\w-]+|\[[^\]]*\]|:+[\w-]+(\([^)]*\))?', ' ', s)
-    types = len(re.findall(r'(?:^|[\s>+~(])([a-zA-Z][\w-]*)', s))
-    pseudo_elements = len(re.findall(r'::[\w-]+', selector))
-    return (ids, classes, types + pseudo_elements)
+    return compile_selector_list(selector)[0].specificity
 
 
 _DYNAMIC = re.compile(r'::|:(?:hover|focus|focus-within|focus-visible|active|visited|target|checked)\b', re.I)
@@ -228,6 +302,7 @@ FONT_SIZE_KEYWORDS_PX = {'xx-small': 9, 'x-small': 10, 'small': 13, 'medium': 16
                          'x-large': 24, 'xx-large': 32, 'xxx-large': 48}
 DEFAULT_FONT_PX = 16.0
 WHITE = (255, 255, 255, 1.0)
+BLACK = (0, 0, 0, 1.0)
 
 
 class StyleResolver:
@@ -238,6 +313,8 @@ class StyleResolver:
     MAX_RULES = 5000
 
     def __init__(self, soup):
+        self._root = soup.find('html')
+        self._inline: dict[int, dict] = {}
         self._declared: dict[int, list] = {}
         self._cache: dict[tuple[int, str], Any] = {}
         self.external_stylesheets = len([l for l in soup.find_all('link')
@@ -249,17 +326,17 @@ class StyleResolver:
             if not _UNCONDITIONAL_MEDIA.match(media):
                 continue
             for selectors, decls in parse_rules(style.get_text())[:self.MAX_RULES]:
-                for selector in selectors.split(','):
+                for selector in _split_css(selectors, ','):
                     selector = selector.strip()
                     order += 1
                     if not selector or _DYNAMIC.search(selector):
                         continue
                     try:
+                        spec = specificity(selector)
                         matched = soup.select(selector)
-                    except Exception:  # selector syntax soupsieve does not support
+                    except Exception:  # Selector syntax outside the supported subset.
                         self.skipped_selectors += 1
                         continue
-                    spec = specificity(selector)
                     for tag in matched:
                         self._declared.setdefault(id(tag), []).append((spec, order, decls))
 
@@ -275,7 +352,12 @@ class StyleResolver:
                 rank = (important, 0, spec, order)
                 if best_key is None or rank > best_key:
                     best, best_key = (value, important), rank
-        inline = parse_declarations(tag.get('style', '') if hasattr(tag, 'get') else '').get(prop)
+        inline = None
+        style = tag.get('style')
+        if style:
+            if id(tag) not in self._inline:
+                self._inline[id(tag)] = parse_declarations(style)
+            inline = self._inline[id(tag)].get(prop)
         if inline is not None:
             rank = (inline[1], 1, (0, 0, 0), 0)
             if best_key is None or rank > best_key:
@@ -295,7 +377,7 @@ class StyleResolver:
             return self._cache[key]
         decl = self.declared(tag, 'color')
         value = decl[0].strip().lower() if decl else None
-        if value is None or value in ('inherit', 'unset'):
+        if value is None or value in ('inherit', 'unset', 'currentcolor'):
             parent = self._parent(tag)
             result = self.color(parent) if parent is not None else None
         elif value in ('initial', 'revert'):
@@ -305,33 +387,42 @@ class StyleResolver:
         self._cache[key] = result
         return result
 
+    def _background_component(self, tag, prop):
+        pending = []
+        inherited = False
+        while tag is not None:
+            key = (id(tag), 'computed:' + prop)
+            if key in self._cache:
+                result = self._cache[key]
+                break
+            pending.append(key)
+            decl = self.declared(tag, prop)
+            value = decl[0].strip().lower() if decl else None
+            if value != 'inherit':
+                if value in (None, 'initial', 'unset', 'revert', 'none'):
+                    result = None
+                elif prop == 'background-image':
+                    result = False  # Image layers are outside the contrast model.
+                elif value == 'currentcolor':
+                    foreground = self.color(tag)
+                    result = BLACK if foreground is None else foreground
+                else:
+                    result = parse_color(value) or False
+                break
+            inherited = True
+            tag = self._parent(tag)
+        else:
+            result = None
+        if inherited:
+            for key in pending:
+                self._cache[key] = result
+        return result
+
     def _own_background(self, tag):
         """This element's own background layer: a color tuple, None (transparent), or False (unknown)."""
-        image = self.declared(tag, 'background-image')
-        if image and image[0].strip().lower() not in ('none', 'initial', 'unset'):
+        if self._background_component(tag, 'background-image') is False:
             return False
-        shorthand = self.declared(tag, 'background')
-        longhand = self.declared(tag, 'background-color')
-        chosen = None
-        if shorthand and longhand:
-            # The later/more specific one wins; approximate by preferring importance, then the longhand.
-            chosen = ('short', shorthand) if shorthand[1] and not longhand[1] else ('long', longhand)
-        elif shorthand:
-            chosen = ('short', shorthand)
-        elif longhand:
-            chosen = ('long', longhand)
-        if not chosen:
-            return None
-        kind, (value, _) = chosen
-        value = value.strip().lower()
-        if value in ('inherit', 'initial', 'unset', 'none', 'transparent'):
-            return None
-        if kind == 'long':
-            return parse_color(value) or False
-        if re.search(r'url\(|gradient\(|image-set\(', value):
-            return False
-        colors = [c for c in (parse_color(tok) for tok in re.findall(r'#[0-9a-f]+|(?:rgba?|hsla?)\([^)]*\)|[a-z]+', value)) if c]
-        return colors[-1] if colors else None
+        return self._background_component(tag, 'background-color')
 
     def background(self, tag) -> tuple | None | bool:
         """Effective opaque background behind the element's text: a color, None when no
@@ -363,44 +454,73 @@ class StyleResolver:
         parent = self._parent(tag)
         parent_px = self.font_size_px(parent) if parent is not None else DEFAULT_FONT_PX
         decl = self.declared(tag, 'font-size')
-        result = parent_px
-        if decl:
-            value = decl[0].strip().lower()
-            m = re.fullmatch(_NUM + r'(px|pt|em|rem|%)', value)
-            if parent_px is None and m and m.group(2) in ('em', '%'):
-                result = None
-            elif m:
-                n, unit = float(m.group(1)), m.group(2)
-                result = {'px': n, 'pt': n * 4 / 3, 'em': n * (parent_px or 0), 'rem': n * DEFAULT_FONT_PX,
-                          '%': n / 100 * (parent_px or 0)}[unit]
-            elif value in FONT_SIZE_KEYWORDS_PX:
-                result = float(FONT_SIZE_KEYWORDS_PX[value])
-            elif value in ('smaller', 'larger') and parent_px is not None:
-                result = parent_px * (0.83 if value == 'smaller' else 1.2)
-            elif value not in ('inherit', 'unset'):
-                result = None  # calc(), viewport units, etc.
-        elif tag.name in UA_FONT_SIZE_EM and parent_px is not None:
-            result = parent_px * UA_FONT_SIZE_EM[tag.name]
+        value = decl[0].strip().lower() if decl else None
+        if value is None or value == 'revert':
+            result = parent_px * UA_FONT_SIZE_EM.get(tag.name, 1) if parent_px is not None else None
+        elif value in ('inherit', 'unset'):
+            result = parent_px
+        elif value == 'initial':
+            result = DEFAULT_FONT_PX
+        elif value in FONT_SIZE_KEYWORDS_PX:
+            result = float(FONT_SIZE_KEYWORDS_PX[value])
+        elif value in ('smaller', 'larger'):
+            result = parent_px * (0.83 if value == 'smaller' else 1.2) if parent_px is not None else None
+        else:
+            result = self._font_length_px(tag, value, parent_px)
         self._cache[key] = result
         return result
 
+    def _font_length_px(self, tag, value, parent_px):
+        match = re.fullmatch(_NUM + r'(px|pt|em|rem|%)?', value)
+        if not match:
+            return None
+        amount, unit = float(match[1]), match[2]
+        if amount < 0 or unit is None:
+            return 0.0 if amount == 0 else None
+        scale = {'px': 1, 'pt': 4 / 3, 'em': parent_px, '%': parent_px}.get(unit)
+        if unit == 'rem':
+            # On the root itself, rem refers to the initial font size.
+            scale = (DEFAULT_FONT_PX if self._root is None or tag is self._root
+                     else self.font_size_px(self._root))
+        if unit == '%':
+            amount /= 100
+        return amount * scale if scale is not None else None
+
     def bold(self, tag) -> bool:
-        key = (id(tag), 'bold')
+        return self._font_weight(tag) >= 600
+
+    def _font_weight(self, tag) -> float:
+        key = (id(tag), 'weight')
         if key in self._cache:
             return self._cache[key]
-        parent = self._parent(tag)
         decl = self.declared(tag, 'font-weight')
         value = decl[0].strip().lower() if decl else None
-        if value is None:
-            result = tag.name in UA_BOLD or (parent is not None and self.bold(parent))
+        parent = self._parent(tag)
+        inherited = self._font_weight(parent) if parent is not None else 400
+        if value in (None, 'revert'):
+            result = max(700, inherited) if tag.name in UA_BOLD else inherited
         elif value in ('inherit', 'unset'):
-            result = parent is not None and self.bold(parent)
-        elif value in ('bold', 'bolder'):
-            result = True
-        elif value.isdigit():
-            result = int(value) >= 600
+            result = inherited
+        elif value == 'bolder':
+            if inherited < 350:
+                result = 400
+            elif inherited < 550:
+                result = 700
+            else:
+                result = max(900, inherited)
+        elif value == 'lighter':
+            if inherited < 550:
+                result = min(100, inherited)
+            elif inherited < 750:
+                result = 400
+            else:
+                result = 700
+        elif value == 'bold':
+            result = 700
+        elif re.fullmatch(_CSS_NUMBER, value) and 1 <= float(value) <= 1000:
+            result = float(value)
         else:
-            result = False
+            result = 400
         self._cache[key] = result
         return result
 
@@ -438,7 +558,7 @@ class StyleResolver:
         if fg is None and bg is None:
             return out  # Browser defaults: black on white.
         base = bg or WHITE
-        fg = fg or (0, 0, 0, 1.0)
+        fg = fg or BLACK
         out['color'] = to_hex(composite(fg, base) if fg[3] < 1 else fg)
         if bg is not None:
             out['background'] = to_hex(bg)
