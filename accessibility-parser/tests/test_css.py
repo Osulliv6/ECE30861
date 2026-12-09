@@ -151,3 +151,27 @@ def test_duplicate_declarations_respect_importance(tmp_path, first, second, expe
     html = (styled("", f'<p style="{declarations}">Text</p>') if inline
             else styled(f"p {{{declarations}}}", "<p>Text</p>"))
     assert by_text(elements(tmp_path, html))["Text"]["color"] == expected
+
+
+@pytest.mark.parametrize("root, expected", [
+    ("24px", 36),
+    ("125%", 30),
+    ("1.5rem", 36),
+    ("var(--size)", None),
+])
+def test_rem_uses_root_size_independent_of_parent(tmp_path, root, expected):
+    html = styled(f"html {{font-size: {root}}} body {{font-size: 8px}} p {{font-size: 2rem}}",
+                  "<p>Text</p>")
+    assert by_text(elements(tmp_path, html))["Text"].get("font_size_pt") == expected
+
+
+@pytest.mark.parametrize("declaration, expected", [
+    ("initial", 12),
+    ("inherit", 18),
+    ("unset", 18),
+    ("revert", 36),
+    ("0", 0),
+])
+def test_heading_font_size_overrides_user_agent_default(tmp_path, declaration, expected):
+    html = styled(f"body {{font-size: 24px}} h1 {{font-size: {declaration}}}", "<h1>Text</h1>")
+    assert by_text(elements(tmp_path, html))["Text"]["font_size_pt"] == expected

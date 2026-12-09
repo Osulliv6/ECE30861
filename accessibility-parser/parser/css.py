@@ -238,6 +238,7 @@ class StyleResolver:
     MAX_RULES = 5000
 
     def __init__(self, soup):
+        self._root = soup.find('html')
         self._declared: dict[int, list] = {}
         self._cache: dict[tuple[int, str], Any] = {}
         self.external_stylesheets = len([l for l in soup.find_all('link')
@@ -363,26 +364,37 @@ class StyleResolver:
         parent = self._parent(tag)
         parent_px = self.font_size_px(parent) if parent is not None else DEFAULT_FONT_PX
         decl = self.declared(tag, 'font-size')
-        result = parent_px
-        if decl:
-            value = decl[0].strip().lower()
-            m = re.fullmatch(_NUM + r'(px|pt|em|rem|%)', value)
-            if parent_px is None and m and m.group(2) in ('em', '%'):
-                result = None
-            elif m:
-                n, unit = float(m.group(1)), m.group(2)
-                result = {'px': n, 'pt': n * 4 / 3, 'em': n * (parent_px or 0), 'rem': n * DEFAULT_FONT_PX,
-                          '%': n / 100 * (parent_px or 0)}[unit]
-            elif value in FONT_SIZE_KEYWORDS_PX:
-                result = float(FONT_SIZE_KEYWORDS_PX[value])
-            elif value in ('smaller', 'larger') and parent_px is not None:
-                result = parent_px * (0.83 if value == 'smaller' else 1.2)
-            elif value not in ('inherit', 'unset'):
-                result = None  # calc(), viewport units, etc.
-        elif tag.name in UA_FONT_SIZE_EM and parent_px is not None:
-            result = parent_px * UA_FONT_SIZE_EM[tag.name]
+        value = decl[0].strip().lower() if decl else None
+        if value is None or value == 'revert':
+            result = parent_px * UA_FONT_SIZE_EM.get(tag.name, 1) if parent_px is not None else None
+        elif value in ('inherit', 'unset'):
+            result = parent_px
+        elif value == 'initial':
+            result = DEFAULT_FONT_PX
+        elif value in FONT_SIZE_KEYWORDS_PX:
+            result = float(FONT_SIZE_KEYWORDS_PX[value])
+        elif value in ('smaller', 'larger'):
+            result = parent_px * (0.83 if value == 'smaller' else 1.2) if parent_px is not None else None
+        else:
+            result = self._font_length_px(tag, value, parent_px)
         self._cache[key] = result
         return result
+
+    def _font_length_px(self, tag, value, parent_px):
+        match = re.fullmatch(_NUM + r'(px|pt|em|rem|%)?', value)
+        if not match:
+            return None
+        amount, unit = float(match[1]), match[2]
+        if amount < 0 or unit is None:
+            return 0.0 if amount == 0 else None
+        scale = {'px': 1, 'pt': 4 / 3, 'em': parent_px, '%': parent_px}.get(unit)
+        if unit == 'rem':
+            # On the root itself, rem refers to the initial font size.
+            scale = (DEFAULT_FONT_PX if self._root is None or tag is self._root
+                     else self.font_size_px(self._root))
+        if unit == '%':
+            amount /= 100
+        return amount * scale if scale is not None else None
 
     def bold(self, tag) -> bool:
         key = (id(tag), 'bold')
