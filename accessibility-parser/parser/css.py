@@ -421,8 +421,23 @@ class StyleResolver:
             node = self._parent(node)
         return visibility in ('hidden', 'collapse')
 
+    def _resolve_ancestor_styles(self, tag):
+        # Populate the cache from the highest unresolved ancestor down so each
+        # inherited property finds its parent without recursing down the DOM depth.
+        pending = []
+        node = self._parent(tag)
+        while node is not None and (id(node), 'background') not in self._cache:
+            pending.append(node)
+            node = self._parent(node)
+        for parent in reversed(pending):
+            self.font_size_px(parent)
+            self.bold(parent)
+            self.color(parent)
+            self.background(parent)
+
     def text_style(self, tag) -> dict[str, Any]:
         """Fields for the engine's text-bearing elements (color, background, font_size_pt, bold)."""
+        self._resolve_ancestor_styles(tag)
         out: dict[str, Any] = {}
         size = self.font_size_px(tag)
         if size is not None:

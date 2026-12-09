@@ -218,3 +218,21 @@ def test_docx_header_footer_across_sections_no_duplicates(tmp_path):
     doc.save(path)
     parsed = parse_document(path)
     assert sum(e.get('text') == 'Shared header' for e in parsed['elements']) == 1
+
+
+@pytest.mark.parametrize("wrapper", ["div", "span"])
+def test_html_handles_nesting_deeper_than_python_recursion_limit(tmp_path, wrapper):
+    depth = 1200
+    nested = f'<{wrapper}>' * depth + 'Deep text' + f'</{wrapper}>' * depth
+    body = f'<p>{nested}</p>' if wrapper == 'span' else nested.replace('Deep text', '<p>Deep text</p>')
+    path = tmp_path / 'nested.html'
+    path.write_text(f'<body style="color: navy; background: white; font-size: 20px; font-weight: bold">'
+                    f'{body}<p>Next paragraph</p></body>', encoding='utf-8')
+    items = parse_document(path)['elements']
+    assert [item['text'] for item in items] == ['Deep text', 'Next paragraph']
+    assert [item['location']['line'] for item in items] == [1, 2]
+    for item in items:
+        assert item['color'] == '#000080'
+        assert item['background'] == '#ffffff'
+        assert item['font_size_pt'] == 15
+        assert item['bold'] is True

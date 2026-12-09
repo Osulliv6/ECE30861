@@ -265,20 +265,22 @@ def _html(path):
     def text_runs(tag):
         # Resolve formatting at the text node's own parent, not at its paragraph.
         runs = []
-        def collect(parent):
-            for child in parent.children:
-                if isinstance(child, NavigableString):
-                    style = styles.text_style(parent)
-                    if runs and runs[-1][1] == style:
-                        runs[-1][0] += str(child)
-                    else:
-                        runs.append([str(child), style])
-                elif isinstance(child, Tag) and child.name not in separate:
-                    if child.name == 'br' and runs:
-                        runs[-1][0] += ' '
-                    else:
-                        collect(child)
-        collect(tag)
+        pending = [iter(tag.children)]
+        while pending:
+            child = next(pending[-1], None)
+            if child is None:
+                pending.pop()
+            elif isinstance(child, NavigableString):
+                style = styles.text_style(child.parent)
+                if runs and runs[-1][1] == style:
+                    runs[-1][0] += str(child)
+                else:
+                    runs.append([str(child), style])
+            elif isinstance(child, Tag) and child.name not in separate:
+                if child.name == 'br' and runs:
+                    runs[-1][0] += ' '
+                else:
+                    pending.append(iter(child.children))
         return [(_clean(text), style) for text, style in runs if _clean(text)]
     def add_semantic_text(item, node):
         runs = text_runs(node)
@@ -293,14 +295,20 @@ def _html(path):
                 _add(elements, {'type':'text', 'text':text, 'standalone':False,
                                 'location':item['location'], **style})
     def walk(tag):
-        for node in tag.children:
-            if not isinstance(node,Tag): continue
+        pending = [iter(tag.children)]
+        while pending:
+            node = next(pending[-1], None)
+            if node is None:
+                pending.pop()
+                continue
+            if not isinstance(node, Tag):
+                continue
             name=node.name.lower()
             if re.fullmatch(r'h[1-6]',name):
                 item={'type':'heading','level':int(name[1]),'text':_clean(node.get_text(' ',strip=True)),'location':loc(node)}
                 add_semantic_text(item, node)
                 # Links/images inside headings still need independent checks.
-                walk(node)
+                pending.append(iter(node.children))
             elif name=='img':
                 # Keep the existing engine contract: effective accessible name in alt.
                 # An explicit empty alt remains decorative unless ARIA supplies a name.
@@ -333,7 +341,7 @@ def _html(path):
                 item={'type':'link','text':link_name,
                       'href':node.get('href'),'location':loc(node)}
                 add_semantic_text(item, node)
-                walk(node)
+                pending.append(iter(node.children))
             elif name=='table':
                 rows = own_rows(node)  # excludes rows of nested tables
                 row_count, header_row, header_col = table_semantics(node, rows)
@@ -343,8 +351,10 @@ def _html(path):
                                 'layout': str(node.get('role') or '').lower() in ('presentation', 'none'),
                                'caption':_clean(node.caption.get_text(' ',strip=True)) if node.caption else '',
                                'location':loc(node)})
-                for r in rows:
-                    for c in r.find_all(['td','th'],recursive=False): walk(c)
+                children = (child for row in rows
+                            for cell in row.find_all(['td', 'th'], recursive=False)
+                            for child in cell.children)
+                pending.append(children)
             elif name in ('p','li','blockquote','pre','figcaption'):
                 runs = text_runs(node)
                 if runs:
@@ -353,8 +363,8 @@ def _html(path):
                         _add(elements, {'type':'text', 'text':text,
                                         'standalone':len(runs)==1,
                                         'location':location, **style})
-                walk(node)
-            else: walk(node)
+                pending.append(iter(node.children))
+            else: pending.append(iter(node.children))
     walk(root)
     return {'metadata':metadata,'elements':elements,
             'parser_info':{'format':'html','reading_order':'DOM order',
