@@ -83,15 +83,17 @@ def _docx_style_fonts(style):
         style = style.base_style
 
 
-def _style_from_runs(paragraph):
-    first = next((run for run in paragraph.runs if (run.text or '').strip()), None)
+def _style_from_runs(runs):
+    first = next((run for run in runs if (run.text or '').strip()), None)
     if first is None:
         return {}
     out = {}
     if first.bold is not None:
         out['bold'] = bool(first.bold)
 
-    fonts = chain((first.font,), _docx_style_fonts(first.style), _docx_style_fonts(paragraph.style))
+    # Paragraph.runs constructs each run with its owning paragraph as the parent.
+    paragraph_style = first._parent.style
+    fonts = chain((first.font,), _docx_style_fonts(first.style), _docx_style_fonts(paragraph_style))
     color_found = False
     for font in fonts:
         if 'font_size_pt' not in out and font.size is not None:
@@ -137,10 +139,10 @@ def _docx_paragraph(paragraph, elements, location, standalone=True):
     match = re.match(r'^Heading\s*([1-6])$', style, re.I)
     if match:
         item = {'type':'heading','level':int(match.group(1)),'text':text,'location':location}
-        item.update(_style_from_runs(paragraph)); _add(elements,item)
+        item.update(_style_from_runs(paragraph.runs)); _add(elements,item)
     elif text:
         item = {'type':'text','text':text,'standalone':standalone,'location':location}
-        item.update(_style_from_runs(paragraph)); _add(elements,item)
+        item.update(_style_from_runs(paragraph.runs)); _add(elements,item)
     for link_text, href in _docx_links(paragraph):
         _add(elements, {'type':'link','text':link_text,'href':href,'location':location})
     for img in _docx_images(paragraph):
