@@ -46,3 +46,19 @@ def test_docx_explicit_automatic_color_blocks_style_color(tmp_path):
     doc.save(path)
     item = parse_document(path)['elements'][0]
     assert 'color' not in item
+
+
+def test_docx_inherited_theme_color_does_not_use_cached_rgb(tmp_path):
+    from docx.enum.dml import MSO_THEME_COLOR
+
+    doc = Document()
+    base = doc.styles.add_style('Base Color', WD_STYLE_TYPE.PARAGRAPH)
+    base.font.color.rgb = RGBColor.from_string('333333')
+    styled = doc.styles.add_style('Theme Color', WD_STYLE_TYPE.PARAGRAPH)
+    styled.base_style = base
+    styled.font.color.rgb = RGBColor.from_string('AAAAAA')
+    styled.font.color.theme_color = MSO_THEME_COLOR.ACCENT_1
+    doc.add_paragraph('Theme-dependent color', style=styled)
+    path = tmp_path / 'theme.docx'
+    doc.save(path)
+    assert 'color' not in parse_document(path)['elements'][0]

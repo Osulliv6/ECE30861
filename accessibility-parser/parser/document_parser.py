@@ -84,6 +84,8 @@ def _docx_style_fonts(style):
 
 
 def _style_from_runs(runs):
+    from docx.enum.dml import MSO_COLOR_TYPE
+
     first = next((run for run in runs if (run.text or '').strip()), None)
     if first is None:
         return {}
@@ -95,14 +97,17 @@ def _style_from_runs(runs):
     paragraph_style = first._parent.style
     fonts = chain((first.font,), _docx_style_fonts(first.style), _docx_style_fonts(paragraph_style))
     color_found = False
-    for font in fonts:
+    for index, font in enumerate(fonts):
         if 'font_size_pt' not in out and font.size is not None:
             out['font_size_pt'] = round(font.size.pt, 2)
         if not color_found:
             try:
                 color = font.color
-                color_found = color.type is not None
-                if color_found and color.rgb is not None:
+                color_type = color.type
+                color_found = color_type is not None
+                # A style's theme color needs theme and tint resolution. Keep
+                # the existing direct-run behavior for cached RGB values.
+                if (index == 0 or color_type == MSO_COLOR_TYPE.RGB) and color.rgb is not None:
                     out['color'] = '#' + str(color.rgb).lower()
             except (AttributeError, ValueError):
                 color_found = True
