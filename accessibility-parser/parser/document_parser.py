@@ -110,12 +110,39 @@ def _docx_images(paragraph):
         yield {'type':'image','alt': im.get('alt'), 'decorative':False,
                'src': im.get('title') or None}
 
+def _docx_heading_level(paragraph):
+    from docx.oxml.ns import qn
+
+    def outline_level(element):
+        properties = element.find(qn('w:pPr'))
+        outline = properties.find(qn('w:outlineLvl')) if properties is not None else None
+        value = outline.get(qn('w:val'), '') if outline is not None else ''
+        return int(value) if re.fullmatch(r'[0-9]', value) else None
+
+    direct = outline_level(paragraph._p)
+    if direct is not None:
+        return direct + 1 if direct < 9 else None
+
+    seen = set()
+    style = paragraph.style
+    while style is not None and style.style_id not in seen:
+        seen.add(style.style_id)
+        inherited = outline_level(style.element)
+        if inherited is not None:
+            return inherited + 1 if inherited < 9 else None
+        # Preserve named built-in headings in files missing their outline metadata.
+        named = re.fullmatch(r'Heading\s*([1-6])', style.name or '', re.I)
+        if named:
+            return int(named[1])
+        style = style.base_style
+    return None
+
+
 def _docx_paragraph(paragraph, elements, location, standalone=True):
     text = _clean(paragraph.text)
-    style = paragraph.style.name if paragraph.style is not None else ''
-    match = re.match(r'^Heading\s*([1-6])$', style, re.I)
-    if match:
-        item = {'type':'heading','level':int(match.group(1)),'text':text,'location':location}
+    level = _docx_heading_level(paragraph)
+    if level is not None:
+        item = {'type':'heading','level':level,'text':text,'location':location}
         item.update(_style_from_runs(paragraph.runs)); _add(elements,item)
     elif text:
         item = {'type':'text','text':text,'standalone':standalone,'location':location}
