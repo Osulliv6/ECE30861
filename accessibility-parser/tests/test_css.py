@@ -240,3 +240,18 @@ def test_current_color_and_background_inheritance(tmp_path, css, foreground, bac
 ])
 def test_functional_color_syntax(css, expected):
     assert parse_color(css) == (pytest.approx(expected) if expected else None)
+
+
+@pytest.mark.parametrize("parent, relative, expected_bold", [
+    (100, "bolder", False),
+    (400, "bolder", True),
+    (600, "lighter", False),
+    (900, "lighter", True),
+    (600, "inherit", True),
+])
+def test_relative_weight_preserves_large_text_classification(tmp_path, parent, relative, expected_bold):
+    html = styled("p {font-size: 20px; color: #777}",
+                  f'<div style="font-weight: {parent}"><p style="font-weight: {relative}">Text</p></div>')
+    item = by_text(elements(tmp_path, html))["Text"]
+    assert item.get("bold", False) is expected_bold
+    assert required_ratio(item["font_size_pt"], item.get("bold")) == (3 if expected_bold else 4.5)

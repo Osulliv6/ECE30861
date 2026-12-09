@@ -477,22 +477,40 @@ class StyleResolver:
         return amount * scale if scale is not None else None
 
     def bold(self, tag) -> bool:
-        key = (id(tag), 'bold')
+        return self._font_weight(tag) >= 600
+
+    def _font_weight(self, tag) -> float:
+        key = (id(tag), 'weight')
         if key in self._cache:
             return self._cache[key]
-        parent = self._parent(tag)
         decl = self.declared(tag, 'font-weight')
         value = decl[0].strip().lower() if decl else None
-        if value is None:
-            result = tag.name in UA_BOLD or (parent is not None and self.bold(parent))
+        parent = self._parent(tag)
+        inherited = self._font_weight(parent) if parent is not None else 400
+        if value in (None, 'revert'):
+            result = max(700, inherited) if tag.name in UA_BOLD else inherited
         elif value in ('inherit', 'unset'):
-            result = parent is not None and self.bold(parent)
-        elif value in ('bold', 'bolder'):
-            result = True
-        elif value.isdigit():
-            result = int(value) >= 600
+            result = inherited
+        elif value == 'bolder':
+            if inherited < 350:
+                result = 400
+            elif inherited < 550:
+                result = 700
+            else:
+                result = max(900, inherited)
+        elif value == 'lighter':
+            if inherited < 550:
+                result = min(100, inherited)
+            elif inherited < 750:
+                result = 400
+            else:
+                result = 700
+        elif value == 'bold':
+            result = 700
+        elif re.fullmatch(_CSS_NUMBER, value) and 1 <= float(value) <= 1000:
+            result = float(value)
         else:
-            result = False
+            result = 400
         self._cache[key] = result
         return result
 
