@@ -195,3 +195,28 @@ def test_cli_remediate_prints_only_json(tmp_path):
     data = json.loads(out.stdout)
     assert set(data) == {'changes', 'before', 'after'}
     assert data['after']['metadata']['title'] == '-dash title'
+
+
+def test_html_table_repairs_use_the_same_header_semantics_as_analysis(tmp_path):
+    page = """<html lang="en"><head><title>Tables</title></head><body>
+    <table id="outer">
+      <tr><td>Section<table id="inner"><tr><th>Task</th></tr><tr><td>Lab</td></tr></table></td></tr>
+      <tr><td>Grades</td></tr>
+    </table>
+    <table id="already-headed">
+      <tr><td>Intro</td></tr><tr><th scope="col">Task</th></tr><tr><td>Lab</td></tr>
+    </table>
+    <table id="one-row">
+      <tr><td><table role="presentation"><tr><td>A</td></tr><tr><td>B</td></tr></table></td></tr>
+    </table>
+    </body></html>"""
+    result, dst = run(tmp_path, 'tables.html', page)
+    tables = {e['location'].get('selector'): e for e in result['after']['elements']
+              if e['type'] == 'table'}
+    assert criteria(result['changes']) == ['1.3.1']
+    assert tables['#outer']['has_header_row']
+    assert tables['#inner']['has_header_row']
+    assert tables['#already-headed']['has_header_row']
+    assert not tables['#one-row']['has_header_row']
+    assert '<td>Intro</td>' in dst.read_text()
+    assert remediate(dst, tmp_path / 'second.html')['changes'] == []

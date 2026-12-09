@@ -28,6 +28,7 @@ from typing import Any
 
 from .css import StyleResolver, contrast_ratio, fix_contrast, parse_color, required_ratio, to_hex
 from .document_parser import EXTENSIONS, ParseError, parse_document
+from .table_logic import own_rows, table_semantics
 
 LANGUAGE_RE = re.compile(r'^[a-z]{2,3}(-[a-z0-9]{2,8})*$', re.I)
 DEFAULT_LANGUAGE = 'en'
@@ -183,8 +184,11 @@ def _remediate_html(src: Path, dst: Path, plan: Plan):
     for table in soup.find_all('table'):
         if (table.get('role') or '').lower() in ('presentation', 'none'):
             continue
-        rows = table.find_all('tr')
-        if len(rows) < 2 or rows[0].find('th') or all(r.find('th', recursive=False) for r in rows):
+        rows = own_rows(table)
+        if len(rows) < 2 or rows[0].find('th', recursive=False):
+            continue
+        _, header_row, header_column = table_semantics(table, rows)
+        if header_row or header_column:
             continue
         cells = rows[0].find_all('td', recursive=False)
         for cell in cells:
