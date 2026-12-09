@@ -117,7 +117,7 @@ TEXT_TAGS = HEADING_TAGS + ['p', 'li', 'blockquote', 'pre', 'figcaption', 'a']
 
 
 def _set_inline_color(tag, color: str, important: bool):
-    style = re.sub(r'(?:^|;)\s*color\s*:[^;]*', '', tag.get('style', ''), flags=re.I).strip().strip(';').strip()
+    style = tag.get('style', '')
     declaration = f'color: {color}{" !important" if important else ""}'
     tag['style'] = f'{style}; {declaration}' if style else declaration
 
@@ -138,6 +138,9 @@ def _remediate_html(src: Path, dst: Path, plan: Plan):
         style = styles.text_style(tag)
         if not text or 'color' not in style:
             continue
+        background_color = styles.declared(tag, 'background-color')
+        if background_color and background_color[0].lower() == 'currentcolor':
+            continue  # Changing the foreground also changes this background.
         fg, bg = parse_color(style['color']), parse_color(style.get('background') or '#ffffff')
         required = required_ratio(style.get('font_size_pt'), style.get('bold'))
         if fg and bg and contrast_ratio(fg, bg) < required:

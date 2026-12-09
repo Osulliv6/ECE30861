@@ -93,6 +93,27 @@ def test_important_stylesheet_color_gets_an_important_inline_fix(tmp_path):
     assert contrast_ratio(parse_color(text['color']), (255, 255, 255, 1)) >= 4.5
 
 
+def test_contrast_repair_preserves_other_inline_declarations(tmp_path):
+    page = """<html lang="en"><head><title>T</title></head><body>
+    <p style="--example: 'before; color:red; after'; color: #aaa">Faint</p>
+    </body></html>"""
+    result, dst = run(tmp_path, 'page.html', page)
+    assert criteria(result['changes']) == ['1.4.3']
+    assert "--example: 'before; color:red; after'" in dst.read_text()
+    text = next(e for e in result['after']['elements'] if e.get('text') == 'Faint')
+    assert contrast_ratio(parse_color(text['color']), parse_color('white')) >= 4.5
+    assert remediate(dst, tmp_path / 'second.html')['changes'] == []
+
+
+def test_contrast_repair_does_not_report_a_fix_for_currentcolor_background(tmp_path):
+    page = """<html lang="en"><head><title>T</title></head><body>
+    <p style="color: #888; background: currentColor">Same ink and background</p>
+    </body></html>"""
+    result, _ = run(tmp_path, 'page.html', page)
+    assert result['changes'] == []
+    assert result['before'] == result['after']
+
+
 def test_large_text_only_needs_three_to_one(tmp_path):
     page = '<!doctype html><html lang="en"><head><title>T</title></head><body><h1 style="color: #aaaaaa">Big</h1></body></html>'
     result, _ = run(tmp_path, 'page.html', page)
