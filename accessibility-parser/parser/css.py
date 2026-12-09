@@ -18,6 +18,8 @@ import math
 import re
 from typing import Any
 
+from cssselect2 import compile_selector_list
+
 # ---- Colors ------------------------------------------------------------------------------
 
 NAMED_COLORS = {
@@ -287,15 +289,7 @@ def parse_rules(css: str) -> list[tuple[str, dict]]:
 
 
 def specificity(selector: str) -> tuple[int, int, int]:
-    s = re.sub(r'"[^"]*"|\'[^\']*\'', '', selector)
-    s = re.sub(r':(?:not|is|has)\(', ' ', s)  # count the argument, not the wrapper
-    s = re.sub(r':where\([^)]*\)', '', s)
-    ids = len(re.findall(r'#[\w-]+', s))
-    classes = len(re.findall(r'\.[\w-]+|\[[^\]]*\]|(?<!:):(?!:)[\w-]+', s))
-    s = re.sub(r'#[\w-]+|\.[\w-]+|\[[^\]]*\]|:+[\w-]+(\([^)]*\))?', ' ', s)
-    types = len(re.findall(r'(?:^|[\s>+~(])([a-zA-Z][\w-]*)', s))
-    pseudo_elements = len(re.findall(r'::[\w-]+', selector))
-    return (ids, classes, types + pseudo_elements)
+    return compile_selector_list(selector)[0].specificity
 
 
 _DYNAMIC = re.compile(r'::|:(?:hover|focus|focus-within|focus-visible|active|visited|target|checked)\b', re.I)
@@ -332,17 +326,17 @@ class StyleResolver:
             if not _UNCONDITIONAL_MEDIA.match(media):
                 continue
             for selectors, decls in parse_rules(style.get_text())[:self.MAX_RULES]:
-                for selector in selectors.split(','):
+                for selector in _split_css(selectors, ','):
                     selector = selector.strip()
                     order += 1
                     if not selector or _DYNAMIC.search(selector):
                         continue
                     try:
+                        spec = specificity(selector)
                         matched = soup.select(selector)
-                    except Exception:  # selector syntax soupsieve does not support
+                    except Exception:  # Selector syntax outside the supported subset.
                         self.skipped_selectors += 1
                         continue
-                    spec = specificity(selector)
                     for tag in matched:
                         self._declared.setdefault(id(tag), []).append((spec, order, decls))
 

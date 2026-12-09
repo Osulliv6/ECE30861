@@ -255,3 +255,15 @@ def test_relative_weight_preserves_large_text_classification(tmp_path, parent, r
     item = by_text(elements(tmp_path, html))["Text"]
     assert item.get("bold", False) is expected_bold
     assert required_ratio(item["font_size_pt"], item.get("bold")) == (3 if expected_bold else 4.5)
+
+
+@pytest.mark.parametrize("rules, expected", [
+    (":is(.one,.two) {color:red} p {color:blue}", "#ff0000"),
+    (":is(.one,.two) {color:red} .one {color:blue}", "#0000ff"),
+    (":where(#sample) {color:red} p {color:blue}", "#0000ff"),
+    ("[data-label='a,b'] {color:red} p {color:blue}", "#ff0000"),
+    (":not(.two,#other) {color:red} .one {color:blue}", "#ff0000"),
+])
+def test_selector_groups_and_functional_specificity(tmp_path, rules, expected):
+    html = styled(rules, '<p id="sample" class="one" data-label="a,b">Text</p>')
+    assert by_text(elements(tmp_path, html))["Text"]["color"] == expected
