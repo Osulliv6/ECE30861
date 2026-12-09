@@ -195,3 +195,64 @@ def test_cli_remediate_prints_only_json(tmp_path):
     data = json.loads(out.stdout)
     assert set(data) == {'changes', 'before', 'after'}
     assert data['after']['metadata']['title'] == '-dash title'
+
+
+def test_html_table_repairs_use_the_same_header_semantics_as_analysis(tmp_path):
+    page = """<html lang="en"><head><title>Tables</title></head><body>
+    <table id="outer">
+      <tr><td>Section<table id="inner"><tr><th>Task</th></tr><tr><td>Lab</td></tr></table></td></tr>
+      <tr><td>Grades</td></tr>
+    </table>
+    <table id="already-headed">
+      <tr><td>Intro</td></tr><tr><th scope="col">Task</th></tr><tr><td>Lab</td></tr>
+    </table>
+    <table id="one-row">
+      <tr><td><table role="presentation"><tr><td>A</td></tr><tr><td>B</td></tr></table></td></tr>
+    </table>
+    </body></html>"""
+    result, dst = run(tmp_path, 'tables.html', page)
+    tables = {e['location'].get('selector'): e for e in result['after']['elements']
+              if e['type'] == 'table'}
+    assert criteria(result['changes']) == ['1.3.1']
+    assert tables['#outer']['has_header_row']
+    assert tables['#inner']['has_header_row']
+    assert tables['#already-headed']['has_header_row']
+    assert not tables['#one-row']['has_header_row']
+    assert '<td>Intro</td>' in dst.read_text()
+    assert remediate(dst, tmp_path / 'second.html')['changes'] == []
+
+
+@pytest.mark.parametrize("first_row_value, later_marker, expected_before, expected_repair", [
+    ("off", False, False, True),
+    ("0", False, False, True),
+    ("false", False, False, True),
+    ("1", False, True, False),
+    (None, True, False, False),
+])
+def test_docx_repeating_header_requires_an_enabled_first_row(
+    tmp_path, first_row_value, later_marker, expected_before, expected_repair
+):
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    doc = Document()
+    doc.core_properties.title = 'Grades'
+    table = doc.add_table(rows=3, cols=1)
+    for row, text in zip(table.rows, ('Item', 'Lab', 'Exam')):
+        row.cells[0].text = text
+    marker = OxmlElement('w:tblHeader')
+    if first_row_value is not None:
+        marker.set(qn('w:val'), first_row_value)
+    table.rows[int(later_marker)]._tr.get_or_add_trPr().append(marker)
+    doc.save(tmp_path / 'grades.docx')
+
+    result, dst = run(tmp_path, 'grades.docx')
+    before = next(e for e in result['before']['elements'] if e['type'] == 'table')
+    after = next(e for e in result['after']['elements'] if e['type'] == 'table')
+    assert before['has_header_row'] is expected_before
+    assert after['has_header_row'] is (expected_before or expected_repair)
+    assert before['cells'] == after['cells']
+    assert ('1.3.1' in criteria(result['changes'])) is expected_repair
+    first_row = Document(dst).tables[0].rows[0]._tr
+    assert len(first_row.findall('.//' + qn('w:tblHeader'))) == int(not later_marker)
+    assert remediate(dst, tmp_path / 'second.docx')['changes'] == []

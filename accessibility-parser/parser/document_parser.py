@@ -126,20 +126,27 @@ def _docx_paragraph(paragraph, elements, location, standalone=True):
         img['location'] = location
         _add(elements,img)
 
+def _docx_row_repeats(row):
+    from docx.oxml.ns import qn
+    properties = row._tr.trPr
+    marker = properties.find(qn('w:tblHeader')) if properties is not None else None
+    return marker is not None and marker.get(qn('w:val'), 'true') in ('true', '1', 'on')
+
+
 def _docx_table(table, elements, location):
     from docx.oxml.ns import qn
     from docx.table import Table
     from docx.text.paragraph import Paragraph
-    if not table.rows:
+    rows = table.rows
+    if not rows:
         return
-    header = any(row._tr.trPr is not None and row._tr.trPr.find(qn('w:tblHeader')) is not None
-                 for row in table.rows)
-    _add(elements, {'type':'table', 'rows':len(table.rows),
-                    'has_header_row':bool(header), 'has_header_column':False,
+    # Repeating header rows must be contiguous from the top.
+    _add(elements, {'type':'table', 'rows':len(rows),
+                    'has_header_row':_docx_row_repeats(rows[0]), 'has_header_column':False,
                     'layout':False, 'location':location,
-                    'cells':[[cell.text for cell in row.cells] for row in table.rows]})
+                    'cells':[[cell.text for cell in row.cells] for row in rows]})
     seen_cells = set()
-    for row in table.rows:
+    for row in rows:
         for cell in row.cells:
             if cell._tc in seen_cells:
                 continue
