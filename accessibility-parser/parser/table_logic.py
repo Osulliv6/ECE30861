@@ -13,15 +13,12 @@ def table_semantics(node, rows=None):
     """
     if rows is None:
         rows = own_rows(node)
-    def cells(row):
-        return row.find_all(['th', 'td'], recursive=False)
     def scope(cell):
         return str(cell.get('scope', '')).lower()
     def empty_corner(cell):
         # The top-left cell of a two-way grid is often an empty TD.
         return cell.name == 'td' and not cell.get_text(strip=True) and cell.find('img') is None
-    def column_header(row):
-        row_cells = cells(row)
+    def column_header(row, row_cells):
         headings = [cell for cell in row_cells if cell.name == 'th']
         if not headings or all(scope(h) in ('row', 'rowgroup') for h in headings):
             return False
@@ -32,12 +29,16 @@ def table_semantics(node, rows=None):
         if len(row_cells) > 1 and empty_corner(row_cells[0]):
             row_cells = row_cells[1:]
         return all(cell.name == 'th' for cell in row_cells)
-    header_rows = [row for row in rows if column_header(row)]
-    data_rows = [row for row in rows
-                 if row not in header_rows and any(c.name == 'td' for c in cells(row))]
-    has_header_column = bool(data_rows) and all(
-        bool(cells(row)) and cells(row)[0].name == 'th'
-        and scope(cells(row)[0]) not in ('col', 'colgroup')
-        for row in data_rows
-    )
-    return len(rows), bool(header_rows), has_header_column
+    has_header_row = False
+    has_data_rows = False
+    all_data_rows_have_row_headers = True
+    for row in rows:
+        row_cells = row.find_all(['th', 'td'], recursive=False)
+        if column_header(row, row_cells):
+            has_header_row = True
+        elif any(cell.name == 'td' for cell in row_cells):
+            has_data_rows = True
+            first = row_cells[0]
+            if first.name != 'th' or scope(first) in ('col', 'colgroup'):
+                all_data_rows_have_row_headers = False
+    return len(rows), has_header_row, has_data_rows and all_data_rows_have_row_headers
