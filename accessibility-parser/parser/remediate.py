@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from .css import StyleResolver, contrast_ratio, fix_contrast, parse_color, required_ratio, to_hex
-from .document_parser import EXTENSIONS, ParseError, parse_document
+from .document_parser import EXTENSIONS, ParseError, _docx_row_repeats, parse_document
 from .table_logic import own_rows, table_semantics
 
 LANGUAGE_RE = re.compile(r'^[a-z]{2,3}(-[a-z0-9]{2,8})*$', re.I)
@@ -258,11 +258,17 @@ def _remediate_docx(src: Path, dst: Path, plan: Plan):
 
     for table in (b for b in body if isinstance(b, Table)):
         rows = table.rows
-        if len(rows) < 2:
+        if len(rows) < 2 or _docx_row_repeats(rows[0]):
             continue
-        if any(r._tr.trPr is not None and r._tr.trPr.find(qn('w:tblHeader')) is not None for r in rows):
+        # Promoting the first row would also activate any contiguous marked rows below it.
+        if _docx_row_repeats(rows[1]):
             continue
-        rows[0]._tr.get_or_add_trPr().append(OxmlElement('w:tblHeader'))
+        properties = rows[0]._tr.get_or_add_trPr()
+        marker = properties.find(qn('w:tblHeader'))
+        if marker is None:
+            properties.append(OxmlElement('w:tblHeader'))
+        else:
+            marker.attrib.pop(qn('w:val'), None)
         changes.append(_change('1.3.1', 'Marked the first table row as a repeating header row. Confirm '
                                         'that row contains column headings.',
                                ' '.join(c.text for c in rows[0].cells)))
