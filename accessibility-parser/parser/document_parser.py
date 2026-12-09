@@ -7,6 +7,7 @@ import html
 import io
 import json
 import re
+from itertools import chain
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
@@ -74,17 +75,44 @@ def _rgb_from_int(value):
     if value is None: return None
     return f'#{int(value) & 0xffffff:06x}'
 
+def _docx_style_fonts(style):
+    seen = set()
+    while style is not None and style.style_id not in seen:
+        seen.add(style.style_id)
+        yield style.font
+        style = style.base_style
+
+
 def _style_from_runs(runs):
-    runs = [r for r in runs if (getattr(r,'text',None) or '').strip()]
-    if not runs: return {}
-    first = runs[0]
+    from docx.enum.dml import MSO_COLOR_TYPE
+
+    first = next((run for run in runs if (run.text or '').strip()), None)
+    if first is None:
+        return {}
     out = {}
-    if first.bold is not None: out['bold'] = bool(first.bold)
-    if first.font.size is not None: out['font_size_pt'] = round(first.font.size.pt, 2)
-    try:
-        if first.font.color and first.font.color.rgb:
-            out['color'] = '#' + str(first.font.color.rgb).lower()
-    except (AttributeError, ValueError): pass
+    if first.bold is not None:
+        out['bold'] = bool(first.bold)
+
+    # Paragraph.runs constructs each run with its owning paragraph as the parent.
+    paragraph_style = first._parent.style
+    fonts = chain((first.font,), _docx_style_fonts(first.style), _docx_style_fonts(paragraph_style))
+    color_found = False
+    for index, font in enumerate(fonts):
+        if 'font_size_pt' not in out and font.size is not None:
+            out['font_size_pt'] = round(font.size.pt, 2)
+        if not color_found:
+            try:
+                color = font.color
+                color_type = color.type
+                color_found = color_type is not None
+                # A style's theme color needs theme and tint resolution. Keep
+                # the existing direct-run behavior for cached RGB values.
+                if (index == 0 or color_type == MSO_COLOR_TYPE.RGB) and color.rgb is not None:
+                    out['color'] = '#' + str(color.rgb).lower()
+            except (AttributeError, ValueError):
+                color_found = True
+        if 'font_size_pt' in out and color_found:
+            break
     return out
 
 def _docx_links(paragraph):
