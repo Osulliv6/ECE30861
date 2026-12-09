@@ -167,17 +167,72 @@ def _matching_brace(css: str, start: int) -> int:
 _UNCONDITIONAL_MEDIA = re.compile(r'^\s*(?:only\s+)?(?:all|screen)(?:\s*,\s*(?:only\s+)?(?:all|screen))*\s*$', re.I)
 
 
+# Quoted strings and escapes are consumed whole before looking at separators.
+_CSS_PARTS = re.compile(r"""\\.|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[\s\S]""")
+
+
+def _split_css(text: str, separators: str):
+    """Split at top-level separators, keeping functional values intact."""
+    start, depth = 0, 0
+    for match in _CSS_PARTS.finditer(text):
+        token = match[0]
+        if token in ('(', '['):
+            depth += 1
+        elif token in (')', ']') and depth:
+            depth -= 1
+        elif depth == 0 and len(token) == 1 and token in separators:
+            yield text[start:match.start()]
+            start = match.end()
+    yield text[start:]
+
+
+_BACKGROUND_KEYWORDS = set(
+    'none left right top bottom center auto cover contain repeat no-repeat repeat-x repeat-y '
+    'space round fixed local scroll border-box padding-box content-box'.split()
+)
+_BACKGROUND_LENGTH = re.compile(_NUM + r'(?:%|[a-z]+)?')
+_BACKGROUND_IMAGE = re.compile(r'(?:url|(?:repeating-)?(?:linear|radial|conic)-gradient|'
+                               r'(?:-webkit-)?image-set|image|cross-fade|element|paint)\(')
+
+
+def _background_components(value: str) -> tuple[str, str]:
+    """Extract color and image; preserve unknowns for syntax we cannot evaluate."""
+    value = value.lower()
+    if value in ('inherit', 'initial', 'unset', 'revert', 'revert-layer'):
+        return value, value
+    color, image = 'transparent', 'none'
+    layers = list(_split_css(value, ','))
+    for index, layer in enumerate(layers):
+        for token in filter(None, _split_css(layer, ' \t\r\n\f/')):
+            if _BACKGROUND_IMAGE.match(token):
+                image = token
+            elif token == 'currentcolor' or parse_color(token) is not None:
+                if index != len(layers) - 1:
+                    return value, value
+                color = token
+            elif token not in _BACKGROUND_KEYWORDS and not _BACKGROUND_LENGTH.fullmatch(token):
+                return value, value
+    return color, image
+
+
 def parse_declarations(text: str) -> dict[str, tuple[str, bool]]:
     out = {}
-    for decl in text.split(';'):
+    for decl in _split_css(_strip_comments(text), ';'):
         if ':' not in decl:
             continue
         prop, value = decl.split(':', 1)
         prop, value = prop.strip().lower(), value.strip()
         important = bool(re.search(r'!\s*important\s*$', value, re.I))
         value = re.sub(r'\s*!\s*important\s*$', '', value, flags=re.I).strip()
-        if prop and value and (important or not out.get(prop, ('', False))[1]):
-            out[prop] = (value, important)
+        if not prop or not value:
+            continue
+        properties = {prop: value}
+        if prop == 'background':
+            color, image = _background_components(value)
+            properties.update({'background-color': color, 'background-image': image})
+        for name, component in properties.items():
+            if important or not out.get(name, ('', False))[1]:
+                out[name] = (component, important)
     return out
 
 
@@ -228,6 +283,7 @@ FONT_SIZE_KEYWORDS_PX = {'xx-small': 9, 'x-small': 10, 'small': 13, 'medium': 16
                          'x-large': 24, 'xx-large': 32, 'xxx-large': 48}
 DEFAULT_FONT_PX = 16.0
 WHITE = (255, 255, 255, 1.0)
+BLACK = (0, 0, 0, 1.0)
 
 
 class StyleResolver:
@@ -239,6 +295,7 @@ class StyleResolver:
 
     def __init__(self, soup):
         self._root = soup.find('html')
+        self._inline: dict[int, dict] = {}
         self._declared: dict[int, list] = {}
         self._cache: dict[tuple[int, str], Any] = {}
         self.external_stylesheets = len([l for l in soup.find_all('link')
@@ -276,7 +333,12 @@ class StyleResolver:
                 rank = (important, 0, spec, order)
                 if best_key is None or rank > best_key:
                     best, best_key = (value, important), rank
-        inline = parse_declarations(tag.get('style', '') if hasattr(tag, 'get') else '').get(prop)
+        inline = None
+        style = tag.get('style')
+        if style:
+            if id(tag) not in self._inline:
+                self._inline[id(tag)] = parse_declarations(style)
+            inline = self._inline[id(tag)].get(prop)
         if inline is not None:
             rank = (inline[1], 1, (0, 0, 0), 0)
             if best_key is None or rank > best_key:
@@ -296,7 +358,7 @@ class StyleResolver:
             return self._cache[key]
         decl = self.declared(tag, 'color')
         value = decl[0].strip().lower() if decl else None
-        if value is None or value in ('inherit', 'unset'):
+        if value is None or value in ('inherit', 'unset', 'currentcolor'):
             parent = self._parent(tag)
             result = self.color(parent) if parent is not None else None
         elif value in ('initial', 'revert'):
@@ -306,33 +368,26 @@ class StyleResolver:
         self._cache[key] = result
         return result
 
+    def _background_component(self, tag, prop):
+        decl = self.declared(tag, prop)
+        value = decl[0].strip().lower() if decl else None
+        if value == 'inherit':
+            parent = self._parent(tag)
+            return self._background_component(parent, prop) if parent is not None else None
+        if value in (None, 'initial', 'unset', 'revert', 'none'):
+            return None
+        if prop == 'background-image':
+            return False  # Image layers are outside the contrast model.
+        if value == 'currentcolor':
+            foreground = self.color(tag)
+            return BLACK if foreground is None else foreground
+        return parse_color(value) or False
+
     def _own_background(self, tag):
         """This element's own background layer: a color tuple, None (transparent), or False (unknown)."""
-        image = self.declared(tag, 'background-image')
-        if image and image[0].strip().lower() not in ('none', 'initial', 'unset'):
+        if self._background_component(tag, 'background-image') is False:
             return False
-        shorthand = self.declared(tag, 'background')
-        longhand = self.declared(tag, 'background-color')
-        chosen = None
-        if shorthand and longhand:
-            # The later/more specific one wins; approximate by preferring importance, then the longhand.
-            chosen = ('short', shorthand) if shorthand[1] and not longhand[1] else ('long', longhand)
-        elif shorthand:
-            chosen = ('short', shorthand)
-        elif longhand:
-            chosen = ('long', longhand)
-        if not chosen:
-            return None
-        kind, (value, _) = chosen
-        value = value.strip().lower()
-        if value in ('inherit', 'initial', 'unset', 'none', 'transparent'):
-            return None
-        if kind == 'long':
-            return parse_color(value) or False
-        if re.search(r'url\(|gradient\(|image-set\(', value):
-            return False
-        colors = [c for c in (parse_color(tok) for tok in re.findall(r'#[0-9a-f]+|(?:rgba?|hsla?)\([^)]*\)|[a-z]+', value)) if c]
-        return colors[-1] if colors else None
+        return self._background_component(tag, 'background-color')
 
     def background(self, tag) -> tuple | None | bool:
         """Effective opaque background behind the element's text: a color, None when no
@@ -450,7 +505,7 @@ class StyleResolver:
         if fg is None and bg is None:
             return out  # Browser defaults: black on white.
         base = bg or WHITE
-        fg = fg or (0, 0, 0, 1.0)
+        fg = fg or BLACK
         out['color'] = to_hex(composite(fg, base) if fg[3] < 1 else fg)
         if bg is not None:
             out['background'] = to_hex(bg)

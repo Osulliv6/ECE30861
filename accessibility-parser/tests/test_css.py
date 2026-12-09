@@ -175,3 +175,50 @@ def test_rem_uses_root_size_independent_of_parent(tmp_path, root, expected):
 def test_heading_font_size_overrides_user_agent_default(tmp_path, declaration, expected):
     html = styled(f"body {{font-size: 24px}} h1 {{font-size: {declaration}}}", "<h1>Text</h1>")
     assert by_text(elements(tmp_path, html))["Text"]["font_size_pt"] == expected
+
+
+@pytest.mark.parametrize("css, inline, expected", [
+    ("p {background-color: white; background: black}", "", "#000000"),
+    ("p {background: black; background-color: white}", "", "#ffffff"),
+    ("p {background: black; background-color: white; background: black}", "", "#000000"),
+    ("#sample {background: black} p {background-color: white}", "", "#000000"),
+    ("p {background-color: white} p {background: black}", "", "#000000"),
+    ("p {background-color: white}", "background: black", "#000000"),
+    ("p {background: black !important}", "background-color: white", "#000000"),
+    ("p {background-color: white !important; background: black}", "", "#ffffff"),
+    ("p {background-color: white !important; background: black !important}", "", "#000000"),
+    ("p {background-image: url(x); background: black}", "", "#000000"),
+    ("p {background-color: white; background: none}", "", None),
+    ("p {background: url(x) white; background-image: none}", "", "#ffffff"),
+    ("p {background: white; background-image: url(x)}", "", "unknown"),
+    ("p {background: url('data:image/png;base64,x') white; background-image: none}", "", "#ffffff"),
+    ("p {background: none no-repeat center / cover rebeccapurple}", "", "unknown"),
+    ("p {background: none no-repeat center / cover rgb(0 0 0)}", "", "#000000"),
+])
+def test_background_components_share_the_cascade(tmp_path, css, inline, expected):
+    html = styled(css, f'<p id="sample" style="color: red; {inline}">Text</p>')
+    item = by_text(elements(tmp_path, html))["Text"]
+    if expected == "unknown":
+        assert item["contrast_unknown"] is True
+    else:
+        assert item.get("background") == expected
+        assert contrast_ratio(parse_color(item["color"]), parse_color(item.get("background", "white"))) == (
+            contrast_ratio(parse_color("red"), parse_color(expected or "white"))
+        )
+
+
+@pytest.mark.parametrize("css, foreground, background", [
+    ("body {color: blue} p {color: currentColor}", "#0000ff", None),
+    ("p {background-color: currentColor}", "#000000", "#000000"),
+    ("p {color: red; background: currentColor}", "#ff0000", "#ff0000"),
+    ("body {background: blue} p {background: inherit}", "#000000", "#0000ff"),
+    ("body {color: red; background: currentColor} p {color: blue; background-color: inherit}",
+     "#0000ff", "#ff0000"),
+    ("body {background-image: url(x)} p {background: inherit; background-color: white}", None, None),
+    ("p {color: var(--ink); background-color: currentColor}", None, None),
+])
+def test_current_color_and_background_inheritance(tmp_path, css, foreground, background):
+    item = by_text(elements(tmp_path, styled(css, "<p>Text</p>")))["Text"]
+    assert item.get("color") == foreground
+    assert item.get("background") == background
+    assert item.get("contrast_unknown", False) == (foreground is None)
