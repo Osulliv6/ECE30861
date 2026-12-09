@@ -176,7 +176,7 @@ def parse_declarations(text: str) -> dict[str, tuple[str, bool]]:
         prop, value = prop.strip().lower(), value.strip()
         important = bool(re.search(r'!\s*important\s*$', value, re.I))
         value = re.sub(r'\s*!\s*important\s*$', '', value, flags=re.I).strip()
-        if prop and value:
+        if prop and value and (important or not out.get(prop, ('', False))[1]):
             out[prop] = (value, important)
     return out
 

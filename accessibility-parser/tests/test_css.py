@@ -137,3 +137,17 @@ def test_resolver_ignores_unsupported_selectors():
     resolver = StyleResolver(soup)
     assert resolver.skipped_selectors == 1
     assert resolver.text_style(soup.p)['color'] == '#0000ff'
+
+
+@pytest.mark.parametrize("first, second, expected", [
+    ("red !important", "blue", "#ff0000"),
+    ("red", "blue !important", "#0000ff"),
+    ("red !important", "blue !important", "#0000ff"),
+    ("red", "blue", "#0000ff"),
+])
+@pytest.mark.parametrize("inline", [False, True])
+def test_duplicate_declarations_respect_importance(tmp_path, first, second, expected, inline):
+    declarations = f"color: {first}; color: {second}"
+    html = (styled("", f'<p style="{declarations}">Text</p>') if inline
+            else styled(f"p {{{declarations}}}", "<p>Text</p>"))
+    assert by_text(elements(tmp_path, html))["Text"]["color"] == expected
