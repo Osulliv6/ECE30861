@@ -7,6 +7,7 @@ import html
 import io
 import json
 import re
+from itertools import chain
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
@@ -74,17 +75,37 @@ def _rgb_from_int(value):
     if value is None: return None
     return f'#{int(value) & 0xffffff:06x}'
 
-def _style_from_runs(runs):
-    runs = [r for r in runs if (getattr(r,'text',None) or '').strip()]
-    if not runs: return {}
-    first = runs[0]
+def _docx_style_fonts(style):
+    seen = set()
+    while style is not None and style.style_id not in seen:
+        seen.add(style.style_id)
+        yield style.font
+        style = style.base_style
+
+
+def _style_from_runs(paragraph):
+    first = next((run for run in paragraph.runs if (run.text or '').strip()), None)
+    if first is None:
+        return {}
     out = {}
-    if first.bold is not None: out['bold'] = bool(first.bold)
-    if first.font.size is not None: out['font_size_pt'] = round(first.font.size.pt, 2)
-    try:
-        if first.font.color and first.font.color.rgb:
-            out['color'] = '#' + str(first.font.color.rgb).lower()
-    except (AttributeError, ValueError): pass
+    if first.bold is not None:
+        out['bold'] = bool(first.bold)
+
+    fonts = chain((first.font,), _docx_style_fonts(first.style), _docx_style_fonts(paragraph.style))
+    color_found = False
+    for font in fonts:
+        if 'font_size_pt' not in out and font.size is not None:
+            out['font_size_pt'] = round(font.size.pt, 2)
+        if not color_found:
+            try:
+                color = font.color
+                color_found = color.type is not None
+                if color_found and color.rgb is not None:
+                    out['color'] = '#' + str(color.rgb).lower()
+            except (AttributeError, ValueError):
+                color_found = True
+        if 'font_size_pt' in out and color_found:
+            break
     return out
 
 def _docx_links(paragraph):
@@ -116,10 +137,10 @@ def _docx_paragraph(paragraph, elements, location, standalone=True):
     match = re.match(r'^Heading\s*([1-6])$', style, re.I)
     if match:
         item = {'type':'heading','level':int(match.group(1)),'text':text,'location':location}
-        item.update(_style_from_runs(paragraph.runs)); _add(elements,item)
+        item.update(_style_from_runs(paragraph)); _add(elements,item)
     elif text:
         item = {'type':'text','text':text,'standalone':standalone,'location':location}
-        item.update(_style_from_runs(paragraph.runs)); _add(elements,item)
+        item.update(_style_from_runs(paragraph)); _add(elements,item)
     for link_text, href in _docx_links(paragraph):
         _add(elements, {'type':'link','text':link_text,'href':href,'location':location})
     for img in _docx_images(paragraph):
