@@ -267,3 +267,10 @@ def test_relative_weight_preserves_large_text_classification(tmp_path, parent, r
 def test_selector_groups_and_functional_specificity(tmp_path, rules, expected):
     html = styled(rules, '<p id="sample" class="one" data-label="a,b">Text</p>')
     assert by_text(elements(tmp_path, html))["Text"]["color"] == expected
+
+
+def test_background_inheritance_handles_deep_chains():
+    html = '<body style="background: white">' + '<div style="background: inherit">' * 1200
+    html += '<p style="background: inherit">Text</p>' + '</div>' * 1200 + '</body>'
+    soup = BeautifulSoup(html, 'html.parser')
+    assert StyleResolver(soup).background(soup.p) == parse_color('white')

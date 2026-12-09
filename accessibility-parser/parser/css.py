@@ -388,19 +388,35 @@ class StyleResolver:
         return result
 
     def _background_component(self, tag, prop):
-        decl = self.declared(tag, prop)
-        value = decl[0].strip().lower() if decl else None
-        if value == 'inherit':
-            parent = self._parent(tag)
-            return self._background_component(parent, prop) if parent is not None else None
-        if value in (None, 'initial', 'unset', 'revert', 'none'):
-            return None
-        if prop == 'background-image':
-            return False  # Image layers are outside the contrast model.
-        if value == 'currentcolor':
-            foreground = self.color(tag)
-            return BLACK if foreground is None else foreground
-        return parse_color(value) or False
+        pending = []
+        inherited = False
+        while tag is not None:
+            key = (id(tag), 'computed:' + prop)
+            if key in self._cache:
+                result = self._cache[key]
+                break
+            pending.append(key)
+            decl = self.declared(tag, prop)
+            value = decl[0].strip().lower() if decl else None
+            if value != 'inherit':
+                if value in (None, 'initial', 'unset', 'revert', 'none'):
+                    result = None
+                elif prop == 'background-image':
+                    result = False  # Image layers are outside the contrast model.
+                elif value == 'currentcolor':
+                    foreground = self.color(tag)
+                    result = BLACK if foreground is None else foreground
+                else:
+                    result = parse_color(value) or False
+                break
+            inherited = True
+            tag = self._parent(tag)
+        else:
+            result = None
+        if inherited:
+            for key in pending:
+                self._cache[key] = result
+        return result
 
     def _own_background(self, tag):
         """This element's own background layer: a color tuple, None (transparent), or False (unknown)."""
