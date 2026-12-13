@@ -3,12 +3,12 @@
 Only extracts observable structure. It does not assert WCAG violations.
 """
 from __future__ import annotations
+import gc
 import html
 import io
 import json
 import re
 from itertools import chain
-from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
@@ -293,7 +293,17 @@ def _html(path):
     # 150,000 DOM nodes first. The limited builder remains a second guard against
     # future changes that bypass this preflight.
     _check_html_complexity(raw)
-    soup=BeautifulSoup(raw, builder=_limited_html_builder())
+    # BeautifulSoup creates a connected tree. Repeated cyclic-GC sweeps during
+    # construction cannot reclaim its live nodes and compete for the CPU budget.
+    # The CLI parses one upload per process, and the bounded tree stays live here.
+    gc_was_enabled = gc.isenabled()
+    if gc_was_enabled:
+        gc.disable()
+    try:
+        soup = BeautifulSoup(raw, builder=_limited_html_builder())
+    finally:
+        if gc_was_enabled:
+            gc.enable()
     title = _clean(soup.title.get_text(' ',strip=True)) if soup.title else ''
     metadata={'title':title,'language':soup.html.get('lang') if soup.html else None,'format':'html'}
     # Resolve embedded and inline CSS before <style> elements are removed.
@@ -456,8 +466,10 @@ def _html(path):
                 continue
             # Observations that apply to any element: a positive tabindex and a
             # language declared on part of the page.
-            tabindex = str(node.get('tabindex') or '').strip()
-            if re.fullmatch(r'\+?[0-9]+', tabindex) and int(tabindex) > 0 and not styles.hidden(node):
+            tabindex = node.get('tabindex')
+            if tabindex is not None:
+                tabindex = str(tabindex).strip()
+            if tabindex and re.fullmatch(r'\+?[0-9]+', tabindex) and int(tabindex) > 0 and not styles.hidden(node):
                 _add(elements, {'type':'focus_order', 'tabindex':int(tabindex),
                                 'text':_clean(node.get_text(' ', strip=True)) or f'<{name}>',
                                 'location':loc(node)})
