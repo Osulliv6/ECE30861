@@ -2,7 +2,7 @@
 
 Team 20’s accessibility checker analyzes HTML, PDF, DOCX, and UTF-8 plain text. The report identifies supported WCAG 2.1 A or AA findings, shows locations where available, and offers suggested fixes. For selected issues, authors can preview edits and download a repaired copy. The report supports manual review and does not certify ADA or WCAG compliance.
 
-[Open the deployed checker](https://ece30861-ada.onrender.com/) · [Parser guide](accessibility-parser/README.md) · [Operations and system models](docs/phase6-operations.md) · [Verification guide](tests/PHASE6_REVIEW.md)
+[Open the deployed checker](https://ece30861-ada.onrender.com/) · [Open the deployed tester](https://ece30861-ada.onrender.com/tester) · [Parser guide](accessibility-parser/README.md) · [Operations and system models](docs/phase6-operations.md) · [Verification guide](tests/PHASE6_REVIEW.md)
 
 ## Run locally
 
@@ -39,7 +39,7 @@ The upload limit is **10 MiB** (10,485,760 bytes). HTML also has a **150,000-ele
 
 ## API and cross-team testing
 
-The public system base URL is `https://ece30861-ada.onrender.com` and the tester base URL is `https://ece30861-ada.onrender.com/tester`. These course endpoints require no authentication. Check `/health` first after an idle period.
+The [public system base URL](https://ece30861-ada.onrender.com/) and [tester base URL](https://ece30861-ada.onrender.com/tester) are hosted on the same service. These course endpoints require no authentication. Check `/health` first after an idle period.
 
 | System operation | Purpose |
 | --- | --- |
