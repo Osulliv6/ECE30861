@@ -158,11 +158,12 @@ test('tagged PDF is checked for heading order, figure alt text, and table header
 });
 
 test('a 10 MiB HTML file with 1.3 million elements is rejected quickly instead of timing out', async () => {
-  const prefix = '<!doctype html><html lang="en"><head><title>Stress test</title></head><body>';
-  const suffix = '</body></html>';
-  const element = '<i></i>';
+  // The Pod F T-30 fixture packs short paragraphs into exactly 10 MiB.
+  const prefix = '<!doctype html>\n<html lang="en"><head><title>Many elements</title></head><body><h1>Many</h1>';
+  const suffix = '</body></html>\n';
   const size = 10 * 1024 * 1024;
-  const bytes = Buffer.from(prefix + element.repeat(1_300_000) + ' '.repeat(size - prefix.length - element.length * 1_300_000 - suffix.length) + suffix);
+  const body = '<p>a</p>'.repeat(Math.floor((size - prefix.length - suffix.length) / 8));
+  const bytes = Buffer.from(prefix + body + ' '.repeat(size - prefix.length - body.length - suffix.length) + suffix);
   assert.equal(bytes.length, size);
   const started = performance.now();
   const response = await upload(base, bytes, {type:'text/html', name:'large.html'});
@@ -248,7 +249,7 @@ test('a missing or hung parser returns 503 instead of crashing or hanging', asyn
   const slow = await start({parserOptions:{python:hang, timeoutMs:200, tmpRoot}});
   response = await upload(slow, await fixture('notes.txt'), {type:'text/plain', name:'notes.txt'});
   assert.equal(response.status, 503);
-  assert.equal((await response.json()).code, 'PROCESSING_TIMEOUT');
+  assert.deepEqual(await response.json(), {code:'PROCESSING_UNAVAILABLE', message:'Document processing took too long.'});
   assert.deepEqual(await readdir(tmpRoot), []);
 });
 

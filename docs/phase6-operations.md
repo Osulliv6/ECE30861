@@ -54,3 +54,79 @@ The request progresses from upload validation to parsing, rule evaluation, then 
 | Incomplete PDF extraction | The report can show a manual review note. Check that note against the page and verify reading order with a screen reader. |
 
 Treat successful CI, release identity, live test results and human review as separate evidence in the Phase 6 report.
+
+## Analysis state and report data
+
+```mermaid
+flowchart TD
+    R[Upload received] -->|Read multipart and enforce type and byte limits| V{Valid upload?}
+    V -->|No| E4[Structured 4xx error]
+    V -->|Yes| P[Parse and extract document structure]
+    P -->|Unprocessable input| E4
+    P -->|Unavailable or timed out| E5[Structured 503 error]
+    P -->|Parsed elements| W[Apply selected WCAG rules]
+    W -->|Engine failure| E5
+    W -->|Issues or explicit no-issue result| S[Structured 200 report]
+    P -->|Success or failure| C[Delete private temporary files]
+```
+
+```mermaid
+erDiagram
+    UPLOAD ||--|| DOCUMENT : extracts
+    DOCUMENT ||--o{ ELEMENT : contains
+    DOCUMENT ||--|| REPORT : evaluates_to
+    REPORT ||--o{ ISSUE : contains
+    ISSUE ||--o| LOCATION : identifies
+    TEST_SESSION ||--o| TEST_REPORT : stores_in_memory
+    TEST_REPORT ||--o{ VERDICT : contains
+    TEST_REPORT ||--o{ COVERAGE_MEASURE : summarizes
+    UPLOAD {
+        bytes file
+        string mime_type
+        string wcag_level
+    }
+    DOCUMENT {
+        object metadata
+        object parser_info
+    }
+    ISSUE {
+        string wcag_criterion
+        string severity
+        string description
+        string suggested_fix
+    }
+    LOCATION {
+        integer page
+        integer line
+        string selector
+        string snippet
+    }
+    COVERAGE_MEASURE {
+        integer covered
+        integer total
+        string basis
+    }
+```
+
+The container's health response includes `X-Release-Commit` when Render supplies a full Git commit. Analysis request logs record bytes, format, intake duration and processing duration without storing document names or contents. Intake includes receipt and multipart validation after the request reaches Node. Processing includes the parser bridge and WCAG evaluation. Times spent before Render hands the request to Node can only be compared against caller measurements or platform logs.
+
+## Fault tree for a valid HTML upload
+
+```mermaid
+flowchart TD
+    TOP["Cannot return a successful response within 30 seconds"] -->|Any branch| OR1{OR}
+    OR1 --> N[Upload or service startup consumes deadline]
+    OR1 --> P[Processing fails or exceeds remaining time]
+    OR1 --> D[Completed result cannot reach caller]
+    N -->|Either| OR2{OR}
+    OR2 --> N1[Cold instance wakes too slowly]
+    OR2 --> N2[Upload path stalls before Node receives body]
+    P -->|Either| OR3{OR}
+    OR3 --> P1[Parser dependency fails]
+    OR3 --> P2[CPU or memory pressure delays processing]
+    D -->|Both| AND1{AND}
+    AND1 --> D1[Connection fails during the response]
+    AND1 --> D2[Caller cannot retry and finish before deadline]
+```
+
+A successful response for the representative valid, in-scope fixture is HTTP 200 with a complete report. A permitted 422 for the above-cap fixture is valid behavior for that separate scenario. The 25-second parser watchdog prevents a stuck child from returning a partial report. It does not control startup, the transfer before parsing, or network delivery; a 503 still counts as a missed success for this tree.
