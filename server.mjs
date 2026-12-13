@@ -49,7 +49,7 @@ async function readUpload(req, res) {
   const parts = parseMultipart(await readBody(req,MAX_FILE_SIZE_BYTES + 16_384),req.headers['content-type']);
   const file = parts.find(part=>part.name === 'file' && part.filename !== undefined);
   const field = name => parts.find(part=>part.name === name && part.filename === undefined)?.data.toString('utf8');
-  const fields = {level:field('wcag_level') || 'AA', language:field('language'), title:field('title')};
+  const fields = {level:field('wcag_level') || 'AA', language:field('language'), title:field('title'), mode:field('repair_mode'), selection:field('selected_changes')};
   if (!file) return failure(res,400,'MISSING_FILE','Submit one file in the "file" field.');
   if (!file.data.length) return failure(res,422,'UNPROCESSABLE_FILE','The file is empty.');
   if (file.data.length > MAX_FILE_SIZE_BYTES) return failure(res,413,'FILE_TOO_LARGE','The file exceeds the 10 MB service limit.');
@@ -91,22 +91,34 @@ async function remediateRequest(req, res, parserOptions) {
   try {
     const upload = await readUpload(req,res);
     if (!upload) return;
-    const {language, title, level} = upload.fields;
+    const {language, title, level, mode, selection} = upload.fields;
+    const preview = mode === 'preview';
+    if (mode !== undefined && !['preview', 'apply'].includes(mode)) return failure(res,400,'INVALID_REPAIR_MODE','repair_mode must be preview or apply.');
+    let selected;
+    if (selection !== undefined || mode === 'apply') {
+      try {
+        selected = JSON.parse(selection);
+        if (preview || !Array.isArray(selected) || selected.length !== new Set(selected).size ||
+            !selected.every(id => typeof id === 'string' && /^(language|title|heading|empty-heading|table|contrast)-[1-9][0-9]*$/.test(id))) throw new Error();
+      } catch {
+        return failure(res,400,'INVALID_SELECTION','Send selected_changes as a JSON array of repair IDs from the preview.');
+      }
+    }
     if (language !== undefined && !LANGUAGE_TAG.test(language.trim())) return failure(res,400,'INVALID_LANGUAGE','language must be a BCP 47 tag such as "en" or "en-US".');
     // Control characters are removed so the title is safe in every document format.
     const cleanTitle = title?.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
     if (cleanTitle !== undefined && cleanTitle.length > TITLE_MAX_LENGTH) return failure(res,400,'INVALID_TITLE',`title must be at most ${TITLE_MAX_LENGTH} characters.`);
     const {ext} = FORMATS[upload.type];
-    const result = await remediateUpload(upload.file.data, ext, {language:language?.trim() || undefined, title:cleanTitle || undefined}, parserOptions);
+    const result = await remediateUpload(upload.file.data, ext, {language:language?.trim() || undefined, title:cleanTitle || undefined, level, selected, preview}, parserOptions);
     const before = analyze(result.before,{wcagLevel:level}), after = analyze(result.after,{wcagLevel:level});
     res.logFields = {changes:result.changes.length, issues_before:before.issues.length, issues_after:after.issues.length};
     return sendJson(res,200,{
-      remediated_file:{filename:remediatedName(upload.file.filename, ext), mime_type:upload.type, size_bytes:result.bytes.length, content_base64:result.bytes.toString('base64')},
+      ...(preview ? {} : {remediated_file:{filename:remediatedName(upload.file.filename, ext), mime_type:upload.type, size_bytes:result.bytes.length, content_base64:result.bytes.toString('base64')}}),
       changes:result.changes,
       issues_before:before.issues,
       issues_after:after.issues,
       ...(after.review_notes ? {review_notes:after.review_notes} : {}),
-      message:REMEDIATION_MESSAGE,
+      message:preview ? 'Review the proposed edits and select which changes to apply.' : REMEDIATION_MESSAGE,
     });
   } catch (error) { return uploadFailure(res,error); }
 }

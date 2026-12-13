@@ -10,7 +10,7 @@ from docx import Document
 
 from parser import ParseError, parse_document
 from parser.css import contrast_ratio, parse_color
-from parser.remediate import derive_title, relevel, remediate
+from parser.remediate import relevel, remediate
 
 FIXTURES = Path(__file__).resolve().parents[2] / 'tests' / 'fixtures' / 'documents'
 BROKEN_HTML = '''<!doctype html><html><head><style>.muted { color: #aaaaaa } .dark { background: #333 } .dark p { color: #555 }</style></head>
@@ -38,17 +38,8 @@ def test_relevel_closes_gaps_and_keeps_shallower_moves():
     assert relevel([]) == []
 
 
-def test_derive_title_prefers_h1_then_any_heading_then_text():
-    assert derive_title({'elements': [{'type': 'text', 'text': 'Intro'}, {'type': 'heading', 'level': 2, 'text': 'Sub'},
-                                      {'type': 'heading', 'level': 1, 'text': 'Main'}]}) == 'Main'
-    assert derive_title({'elements': [{'type': 'text', 'text': 'Intro'}, {'type': 'heading', 'level': 2, 'text': 'Sub'}]}) == 'Sub'
-    long = 'word ' * 40
-    assert len(derive_title({'elements': [{'type': 'text', 'text': long}]})) <= 81
-    assert derive_title({'elements': []}) is None
-
-
 def test_html_repairs_everything_mechanical_and_leaves_judgment_calls(tmp_path):
-    result, dst = run(tmp_path, 'page.html', BROKEN_HTML, language='en-US')
+    result, dst = run(tmp_path, 'page.html', BROKEN_HTML, language='en-US', title='Course page')
     assert sorted(criteria(result['changes'])) == ['1.3.1', '1.3.1', '1.3.1', '1.4.3', '1.4.3', '2.4.2', '2.4.6', '3.1.1']
     after = parse_document(dst)
     assert after['metadata']['language'] == 'en-US'
@@ -67,15 +58,15 @@ def test_html_repairs_everything_mechanical_and_leaves_judgment_calls(tmp_path):
     assert result['after'] == after
 
 
-def test_user_supplied_language_and_title_do_not_need_review_but_defaults_do(tmp_path):
+def test_language_and_title_are_only_set_when_explicitly_supplied(tmp_path):
     page = '<!doctype html><html><body><h1>Lab 3</h1></body></html>'
     supplied, _ = run(tmp_path, 'a.html', page, language='fr', title='Laboratoire 3')
     assert {c['wcag_criterion']: c['needs_review'] for c in supplied['changes']} == {'3.1.1': False, '2.4.2': False}
     assert supplied['after']['metadata'] == {**supplied['after']['metadata'], 'language': 'fr', 'title': 'Laboratoire 3'}
     defaulted, _ = run(tmp_path, 'b.html', page)
-    assert {c['wcag_criterion']: c['needs_review'] for c in defaulted['changes']} == {'3.1.1': True, '2.4.2': True}
-    assert defaulted['after']['metadata']['language'] == 'en'
-    assert defaulted['after']['metadata']['title'] == 'Lab 3'
+    assert defaulted['changes'] == []
+    assert defaulted['after']['metadata']['language'] is None
+    assert defaulted['after']['metadata']['title'] == ''
 
 
 def test_existing_valid_language_and_title_are_kept(tmp_path):
@@ -158,7 +149,7 @@ def test_docx_repairs_heading_levels_header_row_language_title_and_colors(tmp_pa
     table.cell(0, 0).text = 'Item'
     src = tmp_path / 'course.docx'
     doc.save(src)
-    result, dst = run(tmp_path, 'course.docx', language='en-US')
+    result, dst = run(tmp_path, 'course.docx', language='en-US', title='Syllabus')
     assert sorted(criteria(result['changes'])) == ['1.3.1', '1.3.1', '1.4.3', '2.4.2', '2.4.6', '3.1.1']
     after = parse_document(dst)
     assert after['metadata']['language'] == 'en-US' and after['metadata']['title'] == 'Syllabus'
@@ -182,7 +173,7 @@ def test_pdf_gets_title_language_and_display_title_but_tags_are_not_invented(tmp
     src = tmp_path / 'rules.pdf'
     doc.save(src)
     doc.close()
-    result, dst = run(tmp_path, 'rules.pdf', language='en-US')
+    result, dst = run(tmp_path, 'rules.pdf', language='en-US', title='Lab safety rules')
     assert criteria(result['changes']) == ['3.1.1', '2.4.2']
     after = parse_document(dst)
     assert (after['metadata']['title'], after['metadata']['language'], after['metadata']['tagged']) == ('Lab safety rules', 'en-US', False)
@@ -197,7 +188,7 @@ def test_tagged_pdf_keeps_its_tags_after_repair(tmp_path):
     src = tmp_path / 'tagged.pdf'
     doc.save(src)
     doc.close()
-    result, dst = run(tmp_path, 'tagged.pdf')
+    result, dst = run(tmp_path, 'tagged.pdf', title='Course Syllabus')
     assert criteria(result['changes']) == ['2.4.2']
     after = parse_document(dst)
     assert after['metadata']['title'] == 'Course Syllabus' and after['metadata']['tagged'] is True

@@ -16,7 +16,7 @@ On the local branch, the 150,000-element case took 1.27–1.36 s and returned 20
 
 ## Coverage and manual evidence
 
-`testing/pod-spec.json` is the Team 20 draft based on [Team 19's published Pod F case definitions](https://github.com/RemleyGHooker/AccessAssist/blob/main/src/cases.js). The runtime totals count shared tests that reached a pass or fail verdict. Agreement on the mapping, MIME list, byte units, element limit, and machine-readable errors remains a Pod F decision.
+`testing/pod-spec.json` maps the Pod F acceptance criteria and workflow outcomes and Team 20's logical components. The target reports live Node coverage separately. The runtime totals count shared tests that reached a pass or fail verdict. Agreement on the mapping, MIME list, byte units, element limit, and machine-readable errors remains a Pod F decision.
 
 | Item | Evidence outside the shared run |
 | --- | --- |
