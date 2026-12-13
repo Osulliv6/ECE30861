@@ -3,9 +3,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
+import { parseUpload } from '../accessibility-parser/integration.mjs';
 import { createServer } from '../server.mjs';
 import { parseReport } from '../frontend/core.js';
 import { htmlByteBoundary, htmlElementBoundary } from './fixtures/html-boundary.mjs';
@@ -251,6 +253,29 @@ test('a missing or hung parser returns 503 instead of crashing or hanging', asyn
   assert.equal(response.status, 503);
   assert.deepEqual(await response.json(), {code:'PROCESSING_UNAVAILABLE', message:'Document processing took too long.'});
   assert.deepEqual(await readdir(tmpRoot), []);
+});
+
+test('aborting an active parser removes the private upload directory', {timeout:5000}, async () => {
+  const marker = join(scratch, 'parser-started');
+  const slowParser = join(scratch, 'wait-for-abort.sh');
+  const uploadRoot = await mkdtemp(join(scratch, 'aborted-upload-'));
+  await writeFile(slowParser, `#!/bin/sh\ntouch "${marker}"\nexec sleep 20\n`, {mode:0o700});
+  const controller = new AbortController();
+  const parsed = parseUpload(Buffer.from('Course schedule'), '.txt', {
+    python:slowParser, tmpRoot:uploadRoot, signal:controller.signal,
+  });
+  const aborted = assert.rejects(parsed, {name:'AbortError'});
+  try {
+    const until = Date.now() + 2000;
+    while (!(await readdir(scratch)).includes('parser-started')) {
+      assert.ok(Date.now() < until, 'parser subprocess did not start');
+      await delay(20);
+    }
+  } finally {
+    controller.abort();
+    await aborted;
+  }
+  assert.deepEqual(await readdir(uploadRoot), []);
 });
 
 test('oversized and malformed uploads are rejected with stable JSON errors', async () => {

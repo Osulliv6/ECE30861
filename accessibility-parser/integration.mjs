@@ -23,7 +23,8 @@ export class ParserError extends Error {
 // privately, with an independent cap so one upload cannot fill the volume.
 const MAX_PARSER_OUTPUT_BYTES = 64 * 1024 * 1024;
 
-async function runParser(python, args, resultPath, timeoutMs, maxOutputBytes) {
+async function runParser(python, args, resultPath, timeoutMs, maxOutputBytes, signal) {
+  signal?.throwIfAborted();
   const child = spawn(python, ['-m', 'parser.cli', ...args], {
     cwd:parserDir, stdio:['ignore','pipe','ignore'],
     env:{...process.env, PYTHONDONTWRITEBYTECODE:'1'},
@@ -38,6 +39,8 @@ async function runParser(python, args, resultPath, timeoutMs, maxOutputBytes) {
     child.kill('SIGKILL');
     child.stdout.destroy(failure);
   };
+  const abort = () => stop(signal.reason);
+  signal?.addEventListener('abort', abort, {once:true});
   const timer = setTimeout(() => stop(
     new ParserError('Document processing took too long.', 'PROCESSING_UNAVAILABLE', 503)
   ), timeoutMs);
@@ -60,26 +63,29 @@ async function runParser(python, args, resultPath, timeoutMs, maxOutputBytes) {
     }
     const code = await exited;
     clearTimeout(timer);
+    signal?.throwIfAborted();
     if (failure instanceof ParserError) throw failure;
     if (failure || (code !== 0 && (code !== 1 || bytes === 0))) {
       throw new ParserError('The document parser is unavailable.', 'PROCESSING_UNAVAILABLE', 503);
     }
     return await readFile(resultPath, 'utf8');
   } finally {
+    signal?.removeEventListener('abort', abort);
     clearTimeout(timer);
   }
 }
 
 // Runs one CLI command on the upload inside a private temp directory, then deletes it.
 // `command(file, dir)` returns the CLI arguments; `finish(parsed, dir)` reads any output files.
-async function withUpload(bytes, extension, {python = defaultPython, timeoutMs = 25_000, tmpRoot = tmpdir(), maxOutputBytes = MAX_PARSER_OUTPUT_BYTES}, command, finish = parsed => parsed) {
+async function withUpload(bytes, extension, {python = defaultPython, timeoutMs = 25_000, tmpRoot = tmpdir(), maxOutputBytes = MAX_PARSER_OUTPUT_BYTES, signal}, command, finish = parsed => parsed) {
+  signal?.throwIfAborted();
   const dir = await mkdtemp(join(tmpRoot, 'ada-upload-'));
   try {
     const file = join(dir, `document${extension}`);
     await writeFile(file, bytes, {mode:0o600});
     const resultPath = join(dir, 'result.json');
     const stdout = await runParser(python.includes('/') ? resolve(python) : python,
-      await command(file, dir), resultPath, timeoutMs, maxOutputBytes);
+      await command(file, dir), resultPath, timeoutMs, maxOutputBytes, signal);
     let parsed;
     try { parsed = JSON.parse(stdout); } catch { throw new ParserError('The document parser returned an unreadable result.', 'PROCESSING_UNAVAILABLE', 503); }
     if (parsed?.error) {
