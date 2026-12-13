@@ -31,7 +31,36 @@ const EXTENSION_TYPES = {'.html':'text/html','.htm':'text/html','.pdf':'applicat
 export const SUPPORTED_MIME_TYPES = Object.keys(FORMATS);
 function uploadType(file) { return FORMATS[file.contentType] ? file.contentType : EXTENSION_TYPES[extname(file.filename || '').toLowerCase()]; }
 
-function readBody(req, maxBytes) { return new Promise((resolveBody,reject) => { let size = 0, settled = false; const chunks = []; req.on('data',chunk => { if (settled) return; size += chunk.length; if (size > maxBytes) { settled = true; chunks.length = 0; reject(Object.assign(new Error('too large'),{code:'FILE_TOO_LARGE'})); req.resume(); return; } chunks.push(chunk); }); req.on('end',()=>{ if (!settled) resolveBody(Buffer.concat(chunks)); }); req.on('error',error=>{ if (!settled) reject(error); }); }); }
+function readBody(req, maxBytes) {
+  return new Promise((resolveBody, reject) => {
+    let size = 0;
+    let stopped = false;
+    const chunks = [];
+    const stop = error => {
+      stopped = true;
+      req.off('data', collect);
+      chunks.length = 0;
+      reject(error);
+    };
+    const collect = chunk => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        stop(Object.assign(new Error('too large'), {code:'FILE_TOO_LARGE'}));
+        req.resume();
+        return;
+      }
+      chunks.push(chunk);
+    };
+    req.on('data', collect);
+    req.once('end', () => {
+      if (!stopped) resolveBody(Buffer.concat(chunks, size));
+    });
+    req.once('error', stop);
+    req.once('close', () => {
+      if (!req.complete) stop(new Error('Request body was interrupted.'));
+    });
+  });
+}
 function parseMultipart(body, contentType) {
   const found = /boundary=(?:"([^"]+)"|([^;\s]+))/i.exec(contentType), boundary = found?.[1] || found?.[2]; if (!boundary) throw new Error('Missing multipart boundary.');
   const marker = Buffer.from(`--${boundary}`), parts = []; let cursor = body.indexOf(marker);
@@ -61,25 +90,44 @@ async function readUpload(req, res) {
 }
 
 function uploadFailure(res, error) {
+  if (res.destroyed) return;
   if (error?.code === 'FILE_TOO_LARGE') return failure(res,413,'FILE_TOO_LARGE','The file exceeds the 10 MB service limit.');
   if (error instanceof ParserError) { res.logFields = {...res.logFields, detail:error.message}; return failure(res,error.status,error.code,error.message); }
   if (error instanceof EngineError) { res.logFields = {...res.logFields, detail:error.message}; return failure(res,503,'PROCESSING_UNAVAILABLE','The file could not be evaluated.'); }
   return failure(res,400,'MALFORMED_REQUEST','The upload could not be read.');
 }
 
+function setAnalysisTiming(res, processingStarted) {
+  const processingMs = Math.round(performance.now() - processingStarted);
+  res.logFields.processing_ms = processingMs;
+  res.logFields.upload_stage = 'response';
+  if (!res.destroyed) {
+    res.setHeader('Server-Timing', `intake;dur=${res.logFields.intake_ms}, analysis;dur=${processingMs}`);
+  }
+}
+
 async function analyzeRequest(req, res, parserOptions) {
   const started = performance.now();
+  res.logFields = {upload_stage:'intake'};
   try {
     const upload = await readUpload(req,res);
     if (!upload) return;
-    res.logFields = {upload_bytes:upload.file.data.length, format:upload.type,
+    res.logFields = {upload_stage:'processing', upload_bytes:upload.file.data.length, format:upload.type,
       intake_ms:Math.round(performance.now() - started)};
     const processingStarted = performance.now();
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    res.once('close', cancel);
     try {
-      const parsed = await parseUpload(upload.file.data, FORMATS[upload.type].ext, parserOptions);
-      return sendJson(res, 200, analyze(parsed, {wcagLevel:upload.fields.level}));
+      const parsed = await parseUpload(upload.file.data, FORMATS[upload.type].ext, {...parserOptions, signal:controller.signal});
+      const report = analyze(parsed, {wcagLevel:upload.fields.level});
+      setAnalysisTiming(res, processingStarted);
+      sendJson(res, 200, report);
+    } catch (error) {
+      setAnalysisTiming(res, processingStarted);
+      throw error;
     } finally {
-      res.logFields.processing_ms = Math.round(performance.now() - processingStarted);
+      res.off('close', cancel);
     }
   } catch (error) { return uploadFailure(res,error); }
 }
@@ -165,6 +213,13 @@ function logRequest(log, req, res, path, started) {
     const isStatic = !TEST_ROUTES[path] && !['/health','/formats','/analyze','/remediate'].includes(path);
     if (res.statusCode < 400 && (path === '/health' || isStatic)) return;
     log(JSON.stringify({time:new Date().toISOString(), method:req.method, path, status:res.statusCode, duration_ms:Math.round(performance.now() - started), ...res.logFields}));
+  });
+  res.once('close', () => {
+    if (res.writableFinished || req.method !== 'POST' || path !== '/analyze') return;
+    log(JSON.stringify({
+      time:new Date().toISOString(), method:req.method, path, outcome:'client_disconnected',
+      duration_ms:Math.round(performance.now() - started), ...res.logFields,
+    }));
   });
 }
 
