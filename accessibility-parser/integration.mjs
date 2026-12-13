@@ -79,10 +79,13 @@ async function withUpload(bytes, extension, {python = defaultPython, timeoutMs =
     await writeFile(file, bytes, {mode:0o600});
     const resultPath = join(dir, 'result.json');
     const stdout = await runParser(python.includes('/') ? resolve(python) : python,
-      command(file, dir), resultPath, timeoutMs, maxOutputBytes);
+      await command(file, dir), resultPath, timeoutMs, maxOutputBytes);
     let parsed;
     try { parsed = JSON.parse(stdout); } catch { throw new ParserError('The document parser returned an unreadable result.', 'PROCESSING_UNAVAILABLE', 503); }
     if (parsed?.error) {
+      if (parsed.error.code === 'INVALID_SELECTION') {
+        throw new ParserError('Selected edits no longer match the document. Preview repairs again.', 'INVALID_SELECTION', 400);
+      }
       const status = parsed.error.code === 'UNSUPPORTED_FILE_TYPE' ? 415 : 422;
       throw new ParserError('The file could not be evaluated.', status === 415 ? 'UNSUPPORTED_MEDIA_TYPE' : 'UNPROCESSABLE_FILE', status);
     }
@@ -102,15 +105,20 @@ export function parseUpload(bytes, extension, options = {}) {
  * the list of changes, and parser output for the original and repaired documents.
  * `language` and `title` are used only where the document has none (validated by the server).
  */
-export function remediateUpload(bytes, extension, {language, title} = {}, options = {}) {
-  return withUpload(bytes, extension, options, (file, dir) => {
+export function remediateUpload(bytes, extension, {language, title, level = 'AA', selected, preview = false} = {}, options = {}) {
+  return withUpload(bytes, extension, options, async (file, dir) => {
     // "--flag=value" keeps a value that starts with "-" from being read as an option.
-    const args = ['remediate', file, join(dir, `remediated${extension}`)];
+    const args = ['remediate', file, join(dir, `remediated${extension}`), `--wcag-level=${level}`];
     if (language) args.push(`--language=${language}`);
     if (title) args.push(`--title=${title}`);
+    if (selected !== undefined) {
+      const selectionFile = join(dir, 'selection.json');
+      await writeFile(selectionFile, JSON.stringify(selected), {mode:0o600});
+      args.push(`--selection-file=${selectionFile}`);
+    }
     return args;
   }, async (parsed, dir) => {
     if (!Array.isArray(parsed?.changes) || !parsed.before || !parsed.after) throw new ParserError('The document parser returned an unreadable result.', 'PROCESSING_UNAVAILABLE', 503);
-    return {bytes:await readFile(join(dir, `remediated${extension}`)), changes:parsed.changes, before:parsed.before, after:parsed.after};
+    return {bytes:preview ? undefined : await readFile(join(dir, `remediated${extension}`)), changes:parsed.changes, before:parsed.before, after:parsed.after};
   });
 }

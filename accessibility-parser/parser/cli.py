@@ -8,6 +8,7 @@
 On a document error both print {"error": {"code", "message"}} and exit with status 1.
 """
 import argparse
+from pathlib import Path
 import contextlib
 import json
 import sys
@@ -22,8 +23,11 @@ def _run(argv):
         parser.add_argument('destination')
         parser.add_argument('--language')
         parser.add_argument('--title')
+        parser.add_argument('--wcag-level', choices=('A', 'AA'), default='AA')
+        parser.add_argument('--selection-file', type=Path)
         args = parser.parse_args(argv[1:])
-        return remediate(args.source, args.destination, language=args.language, title=args.title)
+        selected = set(json.loads(args.selection_file.read_text())) if args.selection_file else None
+        return remediate(args.source, args.destination, language=args.language, title=args.title, wcag_level=args.wcag_level, selected=selected)
     if len(argv) != 1:
         raise SystemExit(2)
     return parse_document(argv[0])

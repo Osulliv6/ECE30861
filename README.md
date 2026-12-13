@@ -1,6 +1,6 @@
 # ECE 30861 Group ADA Project
 
-This is a runnable Phase 4 system: choose an HTML, PDF, DOCX, or plain-text document, submit it for accessibility analysis, and display the findings. It can also repair the problems that have a safe automatic fix and return a repaired copy (see [Remediation](#remediation)). What changed in this phase is in [Phase 4 changes](#phase-4-changes). The Node server validates the upload (size, type, and that the content really is that format), passes it to Prathum's Python parser (`accessibility-parser/`), runs the WCAG engine (`engine/`) on the parsed structure, and returns the shared JSON report. Each upload is written to a private temporary directory only for the parser run and is deleted afterwards, whether parsing succeeds or fails.
+This is the Team 20 accessibility checker: choose an HTML, PDF, DOCX, or plain-text document, submit it for accessibility analysis, and display the findings. It can also repair the problems that have a safe automatic fix and return a repaired copy (see [Remediation](#remediation)). What changed in this phase is in [Phase 4 changes](#phase-4-changes). The Node server validates the upload (size, type, and that the content really is that format), passes it to Prathum's Python parser (`accessibility-parser/`), runs the WCAG engine (`engine/`) on the parsed structure, and returns the shared JSON report. Each upload is written to a private temporary directory only for the parser run and is deleted afterwards, whether parsing succeeds or fails.
 
 ## Phase report and deployment status
 
@@ -206,9 +206,9 @@ Both services are described in `openapi/system.yaml` and `openapi/tester.yaml`. 
 - Download the current report as JSON. Downloads preserve the server report fields and add `frontend_context` identifying the document, level, and whether the report is a sample.
 - Use semantic HTML, native controls, keyboard focus indicators, a skip link, live announcements, dialog focus handling, responsive layout, and reduced-motion support.
 
-**Check and repair** sends the document to `POST /remediate` instead. The report then shows the automated repairs (each marked **Review** when the service chose a value or changed appearance), a button to download the repaired copy, and the findings that remain. The repaired file exists only in page memory until downloaded. A JSON download after a repair also includes the change list and the findings before repair.
+**Preview repairs** sends the document to `POST /remediate` and shows each proposed edit with its previous and proposed values. Select the edits to apply, or decline them and keep the original report. Apply returns a downloadable repaired copy and a fresh report. The page holds the selected file in memory between preview and apply.
 
-There is no compliance score, account system, report history, or document preview. The backend owns parsing, WCAG detection, remediation generation, file integrity checking, and uploaded-file deletion. The frontend stores no uploads or reports in localStorage, cookies, or a database. Completed uploads are released from frontend state; current results exist only in page memory until replaced or the page closes. Downloading JSON is an explicit user action and creates a local copy.
+There is no compliance score, account system, report history, or full document preview. The backend owns parsing, WCAG detection, remediation generation, file integrity checking, and uploaded-file deletion. The frontend stores no uploads or reports in localStorage, cookies, or a database. Completed uploads are released from frontend state; current results exist only in page memory until replaced or the page closes. Downloading JSON is an explicit user action and creates a local copy.
 
 ## Accessibility engine
 
@@ -302,8 +302,8 @@ If a tagged PDF has no usable ParentTree, heading checks are skipped (`not_extra
 
 | Repair | WCAG | HTML | DOCX | PDF |
 | --- | --- | --- | --- | --- |
-| Set the document language (from `language`, default `en`) | 3.1.1 | yes | yes | yes |
-| Set the title (from `title`, else the first H1, heading, or line) | 2.4.2 | yes | yes | yes, with `DisplayDocTitle` |
+| Set missing or invalid language from the author’s `language` value | 3.1.1 | yes | yes | yes |
+| Set a missing title from the author’s `title` value | 2.4.2 | yes | yes | yes, with `DisplayDocTitle` |
 | Remove empty headings | 2.4.6 | yes | yes (to Normal text) | no |
 | Close gaps in heading levels; sibling headings stay siblings | 1.3.1 | yes | yes | no |
 | Mark the first row of a header-less data table as the header | 1.3.1 | yes (`<th scope="col">`) | yes (repeating header row) | no |
@@ -311,7 +311,9 @@ If a tagged PDF has no usable ParentTree, heading checks are skipped (`not_extra
 
 Existing valid titles and languages are kept. These are never generated, because they need human judgment: alternative text, link wording, and tags for an untagged PDF. They stay in `issues_after` with their suggested fixes. Plain text is returned unchanged.
 
-Each change has `wcag_criterion`, `description`, `location` (the shared location shape), and `needs_review`. `needs_review` is `false` only for values the user supplied and for removing empty headings.
+Each change has an `id`, `before` and `after` values, `wcag_criterion`, `description`, `location` (the shared location shape), and `needs_review`. `needs_review` is `false` only for values the user supplied and for removing empty headings.
+
+Level A leaves contrast and empty heading repairs out. Preview uses `repair_mode=preview` and returns proposed edits without a file. Apply uses `repair_mode=apply` and a JSON array of selected edit IDs in `selected_changes`. Send the same source file, level, title, and language used for the preview. The response contains only the changes applied. An empty selection returns the original bytes. Omitting the mode retains the one-call operation for API clients.
 
 The repaired file is returned as base64 in `remediated_file`, with a download name made from the upload name reduced to safe characters plus `-remediated`. Re-serializing HTML can change insignificant formatting, such as `<br>` becoming `<br/>`. Renaming a heading tag can change its default size; that change is marked for review.
 

@@ -6,7 +6,7 @@ import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer, REMEDIATION_MESSAGE } from '../server.mjs';
-import { parseRemediation } from '../frontend/core.js';
+import { parseRepairPreview, parseRemediation } from '../frontend/core.js';
 
 const fixture = name => readFile(new URL(`./fixtures/documents/${name}`, import.meta.url));
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
@@ -36,7 +36,7 @@ const criteria = issues => issues.map(i => i.wcag_criterion);
 const decode = result => Buffer.from(result.remediated_file.content_base64, 'base64');
 
 test('HTML: repairs title, language, headings, table header, and contrast; alt text and link text remain', async () => {
-  const response = await remediate(BROKEN_HTML, {type:'text/html', name:'week 1/notes.html', fields:{language:'en-US'}});
+  const response = await remediate(BROKEN_HTML, {type:'text/html', name:'week 1/notes.html', fields:{language:'en-US', title:'Course page'}});
   assert.equal(response.status, 200);
   const result = parseRemediation(await response.json());
   assert.deepEqual(criteria(result.issues_before).sort(), ['1.1.1','1.3.1','1.3.1','1.3.1','1.4.3','2.4.2','2.4.4','3.1.1']);
@@ -74,10 +74,14 @@ test('PDF: sets title and language; an untagged PDF still reports that it needs 
   assert.equal(decode(result).subarray(0, 5).toString('latin1'), '%PDF-');
 });
 
-test('level A excludes contrast from both the findings and the comparison', async () => {
-  const result = await (await remediate(BROKEN_HTML, {type:'text/html', name:'notes.html', fields:{wcag_level:'A'}})).json();
+test('level A leaves contrast and empty headings untouched', async () => {
+  const html = BROKEN_HTML.replace('<h2>Course page', '<h2></h2><h2>Course page');
+  const result = parseRemediation(await (await remediate(html, {type:'text/html', name:'notes.html', fields:{wcag_level:'A'}})).json());
   assert.ok(!criteria(result.issues_before).includes('1.4.3'));
   assert.ok(!criteria(result.issues_after).includes('1.4.3'));
+  assert.ok(!criteria(result.changes).some(criterion => ['1.4.3','2.4.6'].includes(criterion)));
+  assert.match(decode(result).toString(), /<h2><\/h2>/);
+  assert.match(decode(result).toString(), /<p class="muted">Due Friday\.<\/p>/);
 });
 
 test('plain text returns an unchanged copy, no changes, and the no-issue message', async () => {
@@ -113,5 +117,30 @@ test('a title from the request is cleaned of control characters and used only wh
 test('uploads and repaired copies are deleted after success and failure', async () => {
   await remediate(BROKEN_HTML, {type:'text/html', name:'a.html'});
   await remediate(await fixture('corrupt.docx'), {type:DOCX, name:'corrupt.docx'});
+  assert.deepEqual(await readdir(tmpRoot), []);
+});
+
+test('preview shows structured values and applying a selection edits only the selected values', async () => {
+  const request = {type:'text/html', name:'course.html'};
+  const fields = {title:'Course', language:'fr', repair_mode:'preview'};
+  const response = await remediate(BROKEN_HTML, {...request, fields});
+  assert.equal(response.status, 200);
+  const preview = parseRepairPreview(await response.json());
+  assert.equal(preview.remediated_file, undefined);
+  const language = preview.changes.find(change => change.wcag_criterion === '3.1.1');
+  assert.deepEqual([language.before, language.after], [null, 'fr']);
+  const apply = selected => remediate(BROKEN_HTML, {...request, fields:{
+    ...fields, repair_mode:'apply', selected_changes:JSON.stringify(selected),
+  }});
+  const applied = parseRemediation(await (await apply([language.id])).json());
+  assert.deepEqual(applied.changes, [language]);
+  assert.match(decode(applied).toString(), /<html lang="fr">/);
+  assert.match(decode(applied).toString(), /<h4>Grading<\/h4>/);
+  assert.ok(criteria(applied.issues_after).includes('2.4.2'));
+  const declined = parseRemediation(await (await apply([])).json());
+  assert.deepEqual(decode(declined), Buffer.from(BROKEN_HTML));
+  const stale = await apply(['language-2']);
+  assert.equal(stale.status, 400);
+  assert.equal((await stale.json()).code, 'INVALID_SELECTION');
   assert.deepEqual(await readdir(tmpRoot), []);
 });

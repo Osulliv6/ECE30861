@@ -86,12 +86,33 @@ export function describeLocation(location) {
 }
 // POST /remediate response (team extension; see README "Remediation"). Validates the repaired
 // file and change list, and that both finding lists satisfy the shared report contract.
+export function parseRepairPreview(data) {
+  if (!data || !Array.isArray(data.changes) || typeof data.message !== 'string' || !data.message.trim()) {
+    throw new ApiError('The service did not return a complete repair preview.', 'INVALID_RESPONSE');
+  }
+  validateRepairChanges(data.changes, true);
+  for (const key of ['issues_before','issues_after']) parseReport({issues:data[key], message:data.message, review_notes:key === 'issues_after' ? data.review_notes : undefined});
+  return data;
+}
+
+function validateRepairChanges(changes, requireValues = false) {
+  const ids = new Set();
+  for (const change of changes) {
+    if (!change || typeof change.wcag_criterion !== 'string' || !/^\d+\.\d+\.\d+$/.test(change.wcag_criterion) || typeof change.description !== 'string' || !change.description.trim() || typeof change.needs_review !== 'boolean' || !Object.hasOwn(change,'location')) throw new ApiError('A repair is missing required fields.', 'INVALID_RESPONSE');
+    if (requireValues) {
+      if (typeof change.id !== 'string' || !change.id || ids.has(change.id) ||
+          !['before', 'after'].every(key => change[key] === null || typeof change[key] === 'string')) {
+        throw new ApiError('A proposed edit is missing its ID or before and after values.', 'INVALID_RESPONSE');
+      }
+      ids.add(change.id);
+    }
+  }
+}
+
 export function parseRemediation(data) {
   const file = data?.remediated_file;
   if (!data || data.error || !file || typeof file.filename !== 'string' || !file.filename.trim() || typeof file.mime_type !== 'string' || typeof file.content_base64 !== 'string' || !Number.isInteger(file.size_bytes) || file.size_bytes < 1 || !Array.isArray(data.changes) || typeof data.message !== 'string' || !data.message.trim()) throw new ApiError('The service did not return a complete repair result.', 'INVALID_RESPONSE');
-  for (const change of data.changes) {
-    if (!change || typeof change.wcag_criterion !== 'string' || !/^\d+\.\d+\.\d+$/.test(change.wcag_criterion) || typeof change.description !== 'string' || !change.description.trim() || typeof change.needs_review !== 'boolean' || !Object.hasOwn(change,'location')) throw new ApiError('A repair is missing required fields.', 'INVALID_RESPONSE');
-  }
+  validateRepairChanges(data.changes);
   for (const key of ['issues_before','issues_after']) parseReport({issues:data[key], message:data.message, review_notes:data.review_notes});
   return data;
 }

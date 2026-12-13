@@ -31,8 +31,6 @@ from .document_parser import EXTENSIONS, ParseError, _docx_row_repeats, parse_do
 from .table_logic import own_rows, table_semantics
 
 LANGUAGE_RE = re.compile(r'^[a-z]{2,3}(-[a-z0-9]{2,8})*$', re.I)
-DEFAULT_LANGUAGE = 'en'
-TITLE_MAX = 80
 WHITE = (255, 255, 255, 1.0)
 
 
@@ -45,29 +43,8 @@ def _snippet(text: str) -> dict | None:
     return {'snippet': text if len(text) <= 80 else text[:79] + '…'} if text else None
 
 
-def _change(criterion: str, description: str, text: str = '', needs_review: bool = True) -> dict:
-    return {'wcag_criterion': criterion, 'description': description, 'location': _snippet(text),
-            'needs_review': needs_review}
-
-
 def valid_language(value: Any) -> bool:
-    return isinstance(value, str) and bool(LANGUAGE_RE.match(value.strip()))
-
-
-def derive_title(parsed: dict) -> str | None:
-    """A title candidate from the document's own text: its first H1, else its first heading,
-    else its first line of text."""
-    elements = parsed.get('elements', [])
-    candidates = ([e for e in elements if e.get('type') == 'heading' and e.get('level') == 1] +
-                  [e for e in elements if e.get('type') == 'heading'] +
-                  [e for e in elements if e.get('type') == 'text'])
-    for element in candidates:
-        text = _clean(element.get('text'))
-        if text:
-            if len(text) > TITLE_MAX:
-                text = text[:TITLE_MAX].rsplit(' ', 1)[0].rstrip(',;:') + '…'
-            return text
-    return None
+    return isinstance(value, str) and bool(LANGUAGE_RE.fullmatch(value.strip()))
 
 
 def relevel(levels: list[int]) -> list[int]:
@@ -87,28 +64,37 @@ def relevel(levels: list[int]) -> list[int]:
 class Plan:
     """Collects the repairs shared by every format."""
 
-    def __init__(self, parsed: dict, language: str | None, title: str | None):
+    def __init__(self, parsed, language, title, wcag_level, selected):
         meta = parsed.get('metadata') or {}
-        not_extracted = set(meta.get('not_extracted') or [])
-        self.changes: list[dict] = []
-        self.language = None
-        if 'language' not in not_extracted and not valid_language(meta.get('language')):
-            self.language = (language or DEFAULT_LANGUAGE).strip()
-            self.language_from_user = bool(language)
-        self.title = None
-        if 'title' not in not_extracted and not _clean(meta.get('title')):
-            self.title = _clean(title) or derive_title(parsed)
-            self.title_from_user = bool(_clean(title))
+        unavailable = set(meta.get('not_extracted') or [])
+        self.changes = []
+        self.selected = selected
+        self.counts = {}
+        self.aa = wcag_level == 'AA'
+        self.language = (language or '').strip() if 'language' not in unavailable and not valid_language(meta.get('language')) else ''
+        self.title = _clean(title) if 'title' not in unavailable and not _clean(meta.get('title')) else ''
+        self.old_language = meta.get('language') or None
 
-    def record_language(self):
-        assumed = '' if self.language_from_user else ' (the service default; confirm it matches the document)'
-        self.changes.append(_change('3.1.1', f'Set the document language to "{self.language}"{assumed}.',
-                                    needs_review=not self.language_from_user))
+    def offer(self, kind, criterion, description, before, after, text='', needs_review=True):
+        number = self.counts.get(kind, 0) + 1
+        self.counts[kind] = number
+        change_id = f'{kind}-{number}'
+        if self.selected is not None and change_id not in self.selected:
+            return False
+        self.changes.append({
+            'id': change_id, 'wcag_criterion': criterion, 'description': description,
+            'before': before, 'after': after, 'location': _snippet(text),
+            'needs_review': needs_review,
+        })
+        return True
 
-    def record_title(self):
-        source = '' if self.title_from_user else ' from the document’s first heading or line'
-        self.changes.append(_change('2.4.2', f'Set the document title to "{self.title}"{source}.',
-                                    needs_review=not self.title_from_user))
+    def set_language(self):
+        return self.language and self.offer('language', '3.1.1', 'Set the document language.',
+                                            self.old_language, self.language, needs_review=False)
+
+    def set_title(self):
+        return self.title and self.offer('title', '2.4.2', 'Set the document title.',
+                                         None, self.title, needs_review=False)
 
 
 # ---- HTML ----------------------------------------------------------------------------------
@@ -145,12 +131,11 @@ def _remediate_html(src: Path, dst: Path, plan: Plan):
     from bs4 import BeautifulSoup
     raw = src.read_text(encoding='utf-8-sig')
     soup = BeautifulSoup(raw, 'html.parser')
-    styles = StyleResolver(soup)
-    changes = plan.changes
+    styles = StyleResolver(soup) if plan.aa else None
 
     # Contrast fixes are computed against the original styles, then applied.
     contrast = []
-    for tag, text in _html_contrast_targets(soup):
+    for tag, text in _html_contrast_targets(soup) if styles is not None else ():
         style = styles.text_style(tag)
         if 'color' not in style:
             continue
@@ -166,14 +151,13 @@ def _remediate_html(src: Path, dst: Path, plan: Plan):
                 contrast.append((tag, to_hex(fixed), bool(own and own[1]), style['color'], text,
                                  contrast_ratio(fixed, bg), required))
     for tag, color, important, old, text, ratio, required in contrast:
-        _set_inline_color(tag, color, important)
-        changes.append(_change('1.4.3', f'Changed the text color from {old} to {color} '
-                                        f'(contrast {ratio:.2f}:1, required {required:g}:1).', text))
+        if plan.offer('contrast', '1.4.3', f'Adjust text contrast to {ratio:.2f}:1 (required {required:g}:1).',
+                      old, color, text):
+            _set_inline_color(tag, color, important)
 
-    if plan.language and soup.html is not None:
+    if soup.html is not None and plan.set_language():
         soup.html['lang'] = plan.language
-        plan.record_language()
-    if plan.title and soup.html is not None:
+    if soup.html is not None and plan.set_title():
         head = soup.head
         if head is None:
             head = soup.new_tag('head')
@@ -182,22 +166,21 @@ def _remediate_html(src: Path, dst: Path, plan: Plan):
         title_tag.string = plan.title
         if title_tag.parent is None:
             head.append(title_tag)
-        plan.record_title()
 
+    headings = []
     for heading in soup.find_all(HEADING_TAGS):
         if not heading.get_text(strip=True) and not heading.find(['img', 'svg', 'object', 'input']):
-            changes.append(_change('2.4.6', f'Removed an empty level {heading.name[1]} heading.',
-                                   needs_review=False))
-            heading.decompose()
+            if plan.aa and plan.offer('empty-heading', '2.4.6', 'Remove an empty heading.',
+                                      f'<{heading.name}>', None, needs_review=False):
+                heading.decompose()
+        else:
+            headings.append(heading)
 
-    headings = soup.find_all(HEADING_TAGS)
     for heading, new in zip(headings, relevel([int(h.name[1]) for h in headings])):
         old = int(heading.name[1])
-        if new != old:
+        if new != old and plan.offer('heading', '1.3.1', 'Close a gap in the heading outline.',
+                                     f'<h{old}>', f'<h{new}>', heading.get_text(' ', strip=True)):
             heading.name = f'h{new}'
-            changes.append(_change('1.3.1', f'Changed a heading from level {old} to level {new} so the '
-                                            'outline has no gaps. Check its visual size still fits.',
-                                   heading.get_text(' ', strip=True)))
 
     for table in soup.find_all('table'):
         if (table.get('role') or '').lower() in ('presentation', 'none'):
@@ -209,14 +192,13 @@ def _remediate_html(src: Path, dst: Path, plan: Plan):
         if header_row or header_column:
             continue
         cells = rows[0].find_all('td', recursive=False)
-        for cell in cells:
-            cell.name = 'th'
-            cell['scope'] = 'col'
-        if cells:
-            caption = table.caption.get_text(' ', strip=True) if table.caption else ' '.join(
-                c.get_text(' ', strip=True) for c in cells)
-            changes.append(_change('1.3.1', 'Marked the first table row as the header row. Confirm '
-                                            'that row contains column headings.', caption))
+        caption = table.caption.get_text(' ', strip=True) if table.caption else ' '.join(
+            c.get_text(' ', strip=True) for c in cells)
+        if cells and plan.offer('table', '1.3.1', 'Mark the first row as column headers. Confirm the row contains headings.',
+                                '<td>', '<th scope="col">', caption):
+            for cell in cells:
+                cell.name = 'th'
+                cell['scope'] = 'col'
 
     dst.write_text(str(soup), encoding='utf-8')
 
@@ -232,9 +214,8 @@ def _remediate_docx(src: Path, dst: Path, plan: Plan):
     from docx.text.paragraph import Paragraph
 
     doc = Document(src)
-    changes = plan.changes
 
-    if plan.language:
+    if plan.set_language():
         rpr = doc.styles['Normal'].element.get_or_add_rPr()
         lang = rpr.find(qn('w:lang'))
         if lang is None:
@@ -242,10 +223,8 @@ def _remediate_docx(src: Path, dst: Path, plan: Plan):
             rpr.append(lang)
         lang.set(qn('w:val'), plan.language)
         doc.core_properties.language = plan.language
-        plan.record_language()
-    if plan.title:
+    if plan.set_title():
         doc.core_properties.title = plan.title
-        plan.record_title()
 
     body = [Paragraph(c, doc) if c.tag == qn('w:p') else Table(c, doc)
             for c in doc.element.body.iterchildren() if c.tag in (qn('w:p'), qn('w:tbl'))]
@@ -255,24 +234,29 @@ def _remediate_docx(src: Path, dst: Path, plan: Plan):
         m = re.match(r'^Heading\s*([1-6])$', p.style.name if p.style is not None else '', re.I)
         return int(m.group(1)) if m else None
 
+    headings = []
     for p in paragraphs:
         level = heading_level(p)
-        if level and not _clean(p.text) and not p._p.findall('.//' + qn('w:drawing')):
-            p.style = doc.styles['Normal']
-            changes.append(_change('2.4.6', f'Changed an empty Heading {level} paragraph to Normal text.',
-                                   needs_review=False))
+        if not level:
+            continue
+        if not _clean(p.text) and not p._p.findall('.//' + qn('w:drawing')):
+            if plan.aa and plan.offer('empty-heading', '2.4.6', 'Remove the heading style from an empty paragraph.',
+                                      f'Heading {level}', 'Normal', needs_review=False):
+                p.style = doc.styles['Normal']
+        else:
+            headings.append(p)
 
-    headings = [p for p in paragraphs if heading_level(p)]
     for p, new in zip(headings, relevel([heading_level(p) for p in headings])):
         old = heading_level(p)
         if new == old:
             continue
         try:
-            p.style = doc.styles[f'Heading {new}']
+            new_style = doc.styles[f'Heading {new}']
         except KeyError:
-            continue  # The style is not defined in this document; left for manual repair.
-        changes.append(_change('1.3.1', f'Changed a heading from Heading {old} to Heading {new} so the '
-                                        'outline has no gaps.', p.text))
+            continue
+        if plan.offer('heading', '1.3.1', 'Close a gap in the heading outline.',
+                      f'Heading {old}', f'Heading {new}', p.text):
+            p.style = new_style
 
     for table in (b for b in body if isinstance(b, Table)):
         rows = table.rows
@@ -281,18 +265,18 @@ def _remediate_docx(src: Path, dst: Path, plan: Plan):
         # Promoting the first row would also activate any contiguous marked rows below it.
         if _docx_row_repeats(rows[1]):
             continue
+        if not plan.offer('table', '1.3.1', 'Mark the first row as a repeating header. Confirm the row contains headings.',
+                          'Ordinary row', 'Repeating header row', ' '.join(c.text for c in rows[0].cells)):
+            continue
         properties = rows[0]._tr.get_or_add_trPr()
         marker = properties.find(qn('w:tblHeader'))
         if marker is None:
             properties.append(OxmlElement('w:tblHeader'))
         else:
             marker.attrib.pop(qn('w:val'), None)
-        changes.append(_change('1.3.1', 'Marked the first table row as a repeating header row. Confirm '
-                                        'that row contains column headings.',
-                               ' '.join(c.text for c in rows[0].cells)))
 
     # The parser and engine assume a white page; paragraph shading is not evaluated.
-    for p in paragraphs:
+    for p in paragraphs if plan.aa else ():
         for run in p.runs:
             if not (run.text or '').strip():
                 continue
@@ -310,10 +294,9 @@ def _remediate_docx(src: Path, dst: Path, plan: Plan):
             fixed = fix_contrast(fg, WHITE, required)
             if not fixed:
                 continue
-            run.font.color.rgb = RGBColor.from_string(to_hex(fixed)[1:].upper())
-            changes.append(_change('1.4.3', f'Changed the text color from #{str(rgb).lower()} to {to_hex(fixed)} '
-                                            f'(contrast {contrast_ratio(fixed, WHITE):.2f}:1, required {required:g}:1).',
-                                   run.text))
+            if plan.offer('contrast', '1.4.3', f'Adjust text contrast to {contrast_ratio(fixed, WHITE):.2f}:1 (required {required:g}:1).',
+                          '#' + str(rgb).lower(), to_hex(fixed), run.text):
+                run.font.color.rgb = RGBColor.from_string(to_hex(fixed)[1:].upper())
     doc.save(dst)
 
 
@@ -328,16 +311,14 @@ def _remediate_pdf(src: Path, dst: Path, plan: Plan):
     if doc.needs_pass:
         raise ParseError('UNPROCESSABLE_FILE', 'Password-protected PDFs are not supported.')
     catalog = doc.pdf_catalog()
-    if plan.language:
+    if plan.set_language():
         doc.xref_set_key(catalog, 'Lang', fitz.get_pdf_str(plan.language))
-        plan.record_language()
-    if plan.title:
+    if plan.set_title():
         info = {k: v for k, v in (doc.metadata or {}).items() if k in PDF_INFO_KEYS and v}
         info['title'] = plan.title
         doc.set_metadata(info)
         # PDF technique PDF18: viewers show the title instead of the file name.
         doc.xref_set_key(catalog, 'ViewerPreferences/DisplayDocTitle', 'true')
-        plan.record_title()
     doc.save(dst, garbage=1)
     doc.close()
 
@@ -345,7 +326,7 @@ def _remediate_pdf(src: Path, dst: Path, plan: Plan):
 # ---- Entry point ---------------------------------------------------------------------------
 
 def remediate(src: str | Path, dst: str | Path, *, language: str | None = None,
-              title: str | None = None) -> dict[str, Any]:
+              title: str | None = None, wcag_level='AA', selected=None) -> dict[str, Any]:
     """Write a repaired copy of src to dst. Returns {changes, before, after}, where before and
     after are parser output for the engine. Raises ParseError like parse_document."""
     src, dst = Path(src), Path(dst)
@@ -355,7 +336,7 @@ def remediate(src: str | Path, dst: str | Path, *, language: str | None = None,
     extension = src.suffix.lower()
     if extension not in EXTENSIONS or dst.suffix.lower() != extension:
         raise ParseError('UNSUPPORTED_FILE_TYPE', 'Unsupported document type.')
-    plan = Plan(before, language, title)
+    plan = Plan(before, language, title, wcag_level, selected)
     try:
         if extension in ('.html', '.htm'):
             _remediate_html(src, dst, plan)
@@ -369,5 +350,9 @@ def remediate(src: str | Path, dst: str | Path, *, language: str | None = None,
         raise
     except Exception as exc:
         raise ParseError('UNPROCESSABLE_FILE', f'Document could not be repaired: {type(exc).__name__}') from exc
-    after = parse_document(dst)
+    if selected is not None and selected != {change['id'] for change in plan.changes}:
+        raise ParseError('INVALID_SELECTION', 'Selected edits no longer match the document. Preview repairs again.')
+    if not plan.changes:
+        shutil.copyfile(src, dst)
+    after = parse_document(dst) if plan.changes else before
     return {'changes': plan.changes, 'before': before, 'after': after}
