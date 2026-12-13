@@ -116,6 +116,21 @@ export function parseRemediation(data) {
   for (const key of ['issues_before','issues_after']) parseReport({issues:data[key], message:data.message, review_notes:data.review_notes});
   return data;
 }
+// Spreadsheet-ready findings. Cells that start with a formula character are prefixed with
+// an apostrophe so document text cannot run as a formula when the file is opened.
+export function reportToCsv(issues) {
+  const cell = value => {
+    let text = value === undefined || value === null ? '' : String(value);
+    if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+    return /[",\r\n]/.test(text) ? `"${text.replace(/"/g,'""')}"` : text;
+  };
+  const rows = [['wcag_criterion','severity','description','suggested_fix','page','line','selector','snippet']];
+  for (const issue of issues) {
+    const l = issue.location || {};
+    rows.push([issue.wcag_criterion, issue.severity, issue.description, issue.suggested_fix, l.page, l.line, l.selector, l.snippet]);
+  }
+  return rows.map(row => row.map(cell).join(',')).join('\r\n') + '\r\n';
+}
 export function base64ToBytes(base64) {
   const binary = atob(base64), bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);

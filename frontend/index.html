@@ -57,7 +57,7 @@
         <details class="scope">
           <summary>Scope of analysis</summary>
           <p>The service evaluates its supported WCAG 2.1 checks. Results assist human review and do not certify full ADA or WCAG compliance.</p>
-          <p>Preview repairs shows proposed changes to document metadata, headings, tables, and colors. Alternative text, link wording, and PDF tags still need a person. Review the repaired copy before using it.</p>
+          <p>Preview repairs shows proposed changes to document metadata, headings, tables, and colors. Redundant “image of” phrases can be removed from alternative text. Writing alternative text, link wording, frame titles, captions, and PDF tags still needs a person. Review the repaired copy before using it.</p>
           <p>Edit the original document yourself, then submit it again to recheck.</p>
         </details>
       </section>
@@ -65,6 +65,7 @@
         <div class="section-heading results-heading">
           <h2 id="results-heading">Accessibility report</h2>
           <button id="export-button" class="text-button" type="button" hidden>Download JSON</button>
+          <button id="csv-button" class="text-button" type="button" hidden>Download CSV</button>
         </div>
         <div id="notice" class="notice" role="alert" hidden></div>
         <div id="progress" class="progress" role="status" hidden>
@@ -109,6 +110,10 @@
             <select id="severity-filter">
               <option value="all">All findings</option><option value="critical">Critical</option>
               <option value="serious">Serious</option><option value="moderate">Moderate</option><option value="minor">Minor</option>
+            </select>
+            <label for="criterion-filter">WCAG criterion</label>
+            <select id="criterion-filter">
+              <option value="all">All criteria</option>
             </select>
             <span id="filter-count"></span>
           </div>

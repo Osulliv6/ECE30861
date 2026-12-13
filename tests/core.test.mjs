@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeBaseUrl,parseFormats,validateFile,parseReport,parseRemediation,base64ToBytes,requestJson,ApiError } from '../frontend/core.js';
+import { normalizeBaseUrl,parseFormats,validateFile,parseReport,parseRemediation,base64ToBytes,requestJson,ApiError,reportToCsv } from '../frontend/core.js';
 import { sampleIssues,sampleClean } from '../frontend/samples.js';
 const formats={supported_mime_types:['application/pdf','text/html'],max_file_size_mb:10};
 test('deployment URLs require HTTPS; loopback remains available for development',()=>{
@@ -46,4 +46,17 @@ test('repair results require a file, typed changes, and contract-valid findings 
   assert.deepEqual([...base64ToBytes(ok.remediated_file.content_base64)],[97,98,99]);
   assert.equal(parseRemediation({...ok,issues_after:[]}).issues_after.length,0);
   for(const bad of [null,{...ok,remediated_file:undefined},{...ok,remediated_file:{...ok.remediated_file,size_bytes:0}},{...ok,changes:[{wcag_criterion:'x',description:'d',location:null,needs_review:true}]},{...ok,changes:[{wcag_criterion:'1.1.1',description:'d',location:null}]},{...ok,issues_after:[{...issue,severity:'bad'}]},{...ok,message:''}])assert.throws(()=>parseRemediation(bad),ApiError);
+});
+
+test('CSV export quotes cells, keeps locations, and neutralizes spreadsheet formulas',()=>{
+  const csv=reportToCsv([
+    {wcag_criterion:'2.4.4',severity:'moderate',description:'Link text “here”, vague',suggested_fix:'Say "where"',location:{line:3,selector:'#a',snippet:'=HYPERLINK("x")'}},
+    {wcag_criterion:'2.4.2',severity:'moderate',description:'No title',suggested_fix:'Add one',location:null},
+  ]);
+  assert.deepEqual(csv.split('\r\n'),[
+    'wcag_criterion,severity,description,suggested_fix,page,line,selector,snippet',
+    `2.4.4,moderate,"Link text “here”, vague","Say ""where""",,3,#a,"'=HYPERLINK(""x"")"`,
+    '2.4.2,moderate,No title,Add one,,,,',
+    '']);
+  assert.equal(reportToCsv(sampleIssues.issues).split('\r\n').length,sampleIssues.issues.length+2);
 });

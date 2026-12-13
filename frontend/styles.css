@@ -110,6 +110,7 @@ select { background: #fff; color: var(--ink); border: 1px solid var(--border); b
 .text-button { border: 0; background: transparent; color: #343e4b; min-height: 44px; padding: 10px 0; font-size: 12px; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
 .text-button:hover { color: #000; }
 .results-heading .text-button { margin-left: auto; font-size: 11px; white-space: nowrap; }
+.results-heading .text-button + .text-button { margin-left: 16px; }
 .empty-state { min-height: 375px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 30px 10px; }
 .empty-state h3 { font-family: Georgia, "Times New Roman", serif; font-size: 23px; font-weight: 400; margin: 0 0 13px; }
 .empty-state p { color: var(--muted); font-size: 13px; line-height: 1.7; margin: 0; }
@@ -176,7 +177,7 @@ dialog .primary { margin-top: 24px; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 @media print {
   .app-header { padding: 0 0 20px; }
-  .connection, .upload-section, .filter-bar, #export-button, #sample-reset, .notice, .progress { display: none !important; }
+  .connection, .upload-section, .filter-bar, #export-button, #csv-button, #sample-reset, .notice, .progress { display: none !important; }
   main { padding: 0; max-width: none; }
   .workspace { display: block; border-top: 1px solid #000; }
   .results-section { padding: 20px 0 0; }

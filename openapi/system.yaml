@@ -70,8 +70,9 @@ paths:
         Not part of the shared pod contract. Validates the upload exactly like /analyze,
         previews proposed edits or writes and re-analyzes a repaired copy. Repairs: document language (3.1.1),
         title (2.4.2), empty headings (2.4.6), heading-level gaps and table header rows
-        (1.3.1), and low-contrast text colors (1.4.3) in HTML and DOCX; title and language
-        in PDF. Alternative text, link wording, and PDF tags are never generated.
+        (1.3.1), low-contrast text colors (1.4.3), and a redundant "image of" phrase at the
+        start of alternative text (1.1.1) in HTML and DOCX; title and language in PDF.
+        Alternative text, link wording, frame titles, captions, and PDF tags are never generated.
         Language and title require an explicit value and fill only invalid language or missing metadata. Level A skips contrast and empty-heading repairs.
       requestBody:
         required: true

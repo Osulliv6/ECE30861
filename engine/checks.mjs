@@ -217,6 +217,10 @@ export function checkTagging(doc) {
 
 // ---- 2.4.2 Page titled / 3.1.1 Language of page -----------------------------------------
 
+// Well-formed BCP 47 shape: a 2–3 letter primary language and optional subtags.
+const LANGUAGE_TAG = /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i;
+const validLanguage = value => typeof value === 'string' && LANGUAGE_TAG.test(value.trim());
+
 export function checkMetadata(doc) {
   const out = [];
   const meta = doc.metadata || {};
@@ -225,9 +229,10 @@ export function checkMetadata(doc) {
       'The document has no title in its properties.',
       'Set a descriptive title in the document’s properties so it is announced when the document opens.'));
   }
-  if (!notExtracted(doc,'language') && (typeof meta.language !== 'string' || !/^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i.test(meta.language.trim()))) {
+  if (!notExtracted(doc,'language') && !validLanguage(meta.language)) {
+    const given = typeof meta.language === 'string' ? meta.language.trim() : '';
     out.push(finding('3.1.1','moderate',null,'',
-      'The document’s primary language is not specified.',
+      given ? `The document’s primary language “${snippet(given)}” is not a valid language tag.` : 'The document’s primary language is not specified.',
       'Set the document language (for example, “en-US”) so screen readers use the correct pronunciation.'));
   }
   return out;
@@ -242,6 +247,57 @@ export function checkFormLabels(doc) {
       el.pdf_field ? 'A PDF form field has no accessible name.' : 'A form control has no associated label or accessible name.',
       el.pdf_field ? 'Set a descriptive Tooltip in the PDF form editor, or a label for a pushbutton. Verify the announced name with a screen reader.'
         : 'Associate a visible label with the control or provide a programmatically determinable accessible name that clearly identifies its purpose.'));
+}
+
+// ---- 4.1.2 Frame titles -----------------------------------------------------------------
+
+export function checkFrames(doc) {
+  return doc.elements
+    .filter(el => el.type === 'frame' && el.labelled !== true)
+    .map(el => finding('4.1.2','moderate',el,el.text || el.src || 'Frame',
+      'An embedded frame has no title or accessible name.',
+      'Add a title attribute to the <iframe> that describes its content, such as title="Lecture 3 video".'));
+}
+
+// ---- 1.2.2 Captions (prerecorded) ---------------------------------------------------------
+
+export function checkMedia(doc) {
+  return doc.elements
+    .filter(el => el.type === 'media' && el.media_type === 'video' && el.has_captions !== true)
+    .map(el => finding('1.2.2','serious',el,el.text || el.src || 'Video',
+      'A video has no captions or subtitles track.',
+      'Add a <track kind="captions"> with a caption file (such as WebVTT) that includes the dialogue and important sounds. If the video has no audio, or its captions are part of the image, confirm that and no track is needed.'));
+}
+
+// ---- 2.4.3 Focus order ---------------------------------------------------------------------
+
+export function checkFocusOrder(doc) {
+  return doc.elements
+    .filter(el => el.type === 'focus_order' && Number.isInteger(el.tabindex) && el.tabindex > 0)
+    .map(el => finding('2.4.3','moderate',el,el.text,
+      `An element has tabindex="${el.tabindex}", which moves it ahead of the page’s natural keyboard order.`,
+      'Remove the positive tabindex, or use tabindex="0", and arrange the source so keyboard focus follows the visual reading order.'));
+}
+
+// ---- 3.1.2 Language of parts, level AA -------------------------------------------------
+
+export function checkLanguageParts(doc) {
+  return doc.elements
+    // An empty lang deliberately marks the language as unknown, which is valid HTML.
+    .filter(el => el.type === 'language_part' && typeof el.language === 'string' && el.language.trim() && !validLanguage(el.language))
+    .map(el => finding('3.1.2','moderate',el,el.text,
+      `A section declares the language “${snippet(el.language)}”, which is not a valid language tag.`,
+      'Use a BCP 47 language tag such as lang="fr" or lang="es-MX" so screen readers switch pronunciation correctly.'));
+}
+
+// ---- 4.1.1 Parsing (duplicate IDs) ---------------------------------------------------------
+
+export function checkDuplicateIds(doc) {
+  return doc.elements
+    .filter(el => el.type === 'duplicate_id' && typeof el.id === 'string')
+    .map(el => finding('4.1.1','minor',el,el.id,
+      `The id “${snippet(el.id)}” is used by ${Number.isInteger(el.count) ? el.count : 'more than one'} elements.`,
+      'Give each element a unique id so labels, aria-labelledby, and aria-describedby references point to the intended element.'));
 }
 
 export function pdfReviewNotes(doc) {

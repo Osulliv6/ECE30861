@@ -23,7 +23,7 @@ Open [the local checker](http://127.0.0.1:3086). The server uses the virtual env
 3. Select **Preview repairs** to inspect proposed edits. Use **Repair options** to supply a title or language when needed.
 4. Select the edits you want and choose **Apply selected edits**. Review the remaining findings and download the repaired copy. **Decline all** dismisses the preview.
 
-The repair feature can close heading gaps, remove empty headings, mark table headers, or adjust text contrast in supported HTML and Word documents. It can also use an author-supplied title or language where needed in HTML, Word, and PDF. Alt text, link wording, and PDF tagging need author review. Level A excludes automated contrast and empty-heading repairs.
+The repair feature can close heading gaps, remove empty headings, mark table headers, adjust text contrast, or remove a leading “image of” from alternative text in supported HTML and Word documents. It can also use an author-supplied title or language where needed in HTML, Word, and PDF. Writing alt text, link wording, frame titles, captions, and PDF tagging need author review. Level A excludes automated contrast and empty-heading repairs.
 
 ## How the system works
 

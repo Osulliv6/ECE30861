@@ -16,6 +16,7 @@ Repairs, by format:
 | Close gaps in heading levels        | 1.3.1 | yes  | yes  | no  |
 | Mark the first table row as header  | 1.3.1 | yes  | yes  | no  |
 | Adjust low-contrast text colors     | 1.4.3 | yes  | yes  | no  |
+| Remove "image of" from alt text     | 1.1.1 | yes  | yes  | no  |
 
 Only problems that exist are changed; an existing valid title or language is kept.
 """
@@ -31,6 +32,8 @@ from .document_parser import EXTENSIONS, ParseError, _docx_row_repeats, parse_do
 from .table_logic import own_rows, table_semantics
 
 LANGUAGE_RE = re.compile(r'^[a-z]{2,3}(-[a-z0-9]{2,8})*$', re.I)
+# Matches the engine's REDUNDANT_ALT check (engine/checks.mjs) plus the space after it.
+REDUNDANT_ALT_RE = re.compile(r'^(an? )?(image|picture|photo|graphic) of\b\s*', re.I)
 WHITE = (255, 255, 255, 1.0)
 
 
@@ -59,6 +62,17 @@ def relevel(levels: list[int]) -> list[int]:
         stack.append((level, new))
         out.append(new)
     return out
+
+
+def trim_redundant_alt(alt: str | None) -> str | None:
+    """Return alt text without a leading "image of" phrase, or None when there is nothing
+    to trim or nothing would be left (an empty result would wrongly mark it decorative)."""
+    text = (alt or '').strip()
+    match = REDUNDANT_ALT_RE.match(text)
+    if not match:
+        return None
+    rest = text[match.end():].strip()
+    return rest[0].upper() + rest[1:] if rest else None
 
 
 class Plan:
@@ -200,6 +214,15 @@ def _remediate_html(src: Path, dst: Path, plan: Plan):
                 cell.name = 'th'
                 cell['scope'] = 'col'
 
+    for image in soup.find_all('img'):
+        # An aria-label or aria-labelledby name overrides alt, so editing alt would not help.
+        if image.get('aria-label') or image.get('aria-labelledby') or not image.has_attr('alt'):
+            continue
+        trimmed = trim_redundant_alt(image['alt'])
+        if trimmed and plan.offer('alt-text', '1.1.1', 'Remove a redundant “image of” phrase from alternative text.',
+                                  image['alt'], trimmed, image['alt']):
+            image['alt'] = trimmed
+
     dst.write_text(str(soup), encoding='utf-8')
 
 
@@ -274,6 +297,14 @@ def _remediate_docx(src: Path, dst: Path, plan: Plan):
             properties.append(OxmlElement('w:tblHeader'))
         else:
             marker.attrib.pop(qn('w:val'), None)
+
+    # The parser reads an image's description, falling back to its title.
+    for properties in doc.element.body.iter(qn('wp:docPr')):
+        key = 'descr' if properties.get('descr') is not None else 'title'
+        trimmed = trim_redundant_alt(properties.get(key))
+        if trimmed and plan.offer('alt-text', '1.1.1', 'Remove a redundant “image of” phrase from alternative text.',
+                                  properties.get(key), trimmed, properties.get(key)):
+            properties.set(key, trimmed)
 
     # The parser and engine assume a white page; paragraph shading is not evaluated.
     for p in paragraphs if plan.aa else ():
