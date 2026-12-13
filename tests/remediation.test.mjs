@@ -144,3 +144,17 @@ test('preview shows structured values and applying a selection edits only the se
   assert.equal((await stale.json()).code, 'INVALID_SELECTION');
   assert.deepEqual(await readdir(tmpRoot), []);
 });
+
+test('a redundant "image of" phrase can be previewed and removed from alternative text', async () => {
+  const html = '<!doctype html><html lang="en"><head><title>Lab</title></head><body><h1>Lab</h1><img src="c.png" alt="Image of a circuit board"></body></html>';
+  const request = {type:'text/html', name:'lab.html'};
+  const preview = parseRepairPreview(await (await remediate(html, {...request, fields:{repair_mode:'preview'}})).json());
+  assert.deepEqual(preview.changes.map(c => [c.id, c.wcag_criterion, c.before, c.after, c.needs_review]),
+    [['alt-text-1', '1.1.1', 'Image of a circuit board', 'A circuit board', true]]);
+  assert.deepEqual(criteria(preview.issues_before), ['1.1.1']);
+  const response = await remediate(html, {...request, fields:{repair_mode:'apply', selected_changes:JSON.stringify(['alt-text-1'])}});
+  assert.equal(response.status, 200);
+  const applied = parseRemediation(await response.json());
+  assert.deepEqual(applied.issues_after, []);
+  assert.match(decode(applied).toString(), /alt="A circuit board"/);
+});

@@ -100,3 +100,30 @@ test('uncertain PDF headings keep verified findings and avoid gaps across unavai
   assert.deepEqual(report.issues.map(issue => issue.location.snippet), ['Verified gap']);
   assert.equal(report.review_notes[0].page, 2);
 });
+test('frames, video captions, focus order, language of parts, and duplicate IDs produce their own findings',()=>{
+  const report=run([
+    {type:'frame',labelled:false,text:'https://video.example/embed/1',location:{line:3}},
+    {type:'frame',labelled:true,text:'Lecture 3 video',location:{line:4}},
+    {type:'media',media_type:'video',has_captions:false,text:'lecture.mp4',location:{line:5}},
+    {type:'media',media_type:'video',has_captions:true,text:'captioned.mp4',location:{line:6}},
+    {type:'focus_order',tabindex:2,text:'Submit',location:{line:7}},
+    {type:'language_part',language:'french',text:'Bonjour',location:{line:8}},
+    {type:'language_part',language:'fr-CA',text:'Salut',location:{line:9}},
+    {type:'language_part',language:'',text:'Unknown',location:{line:10}},
+    {type:'duplicate_id',id:'name',count:2,location:{line:11,selector:'#name'}},
+  ]);
+  assert.equal(parseReport(report),report);
+  assert.deepEqual(report.issues.map(i=>[i.wcag_criterion,i.severity,i.location.line]),[
+    ['4.1.2','moderate',3],['1.2.2','serious',5],['2.4.3','moderate',7],['3.1.2','moderate',8],['4.1.1','minor',11]]);
+  assert.match(report.issues[2].description,/tabindex="2"/);
+  assert.match(report.issues[4].description,/used by 2 elements/);
+  // Language of parts is level AA; the other new criteria are level A.
+  assert.deepEqual(criteria(analyze({metadata:meta,elements:[{type:'language_part',language:'french',text:'Bonjour'},{type:'focus_order',tabindex:1,text:'x'}]},{wcagLevel:'A'})),['2.4.3']);
+  assert.deepEqual(['1.2.2','2.4.3','3.1.2','4.1.1'].map(c=>SUPPORTED_CRITERIA[c].level),['A','A','AA','A']);
+});
+test('an invalid page language is named, and a missing one keeps the original message',()=>{
+  assert.deepEqual(analyze({metadata:{title:'T',language:'english'},elements:[]}).issues.map(i=>i.description),
+    ['The document’s primary language “english” is not a valid language tag.']);
+  assert.deepEqual(analyze({metadata:{title:'T'},elements:[]}).issues.map(i=>i.description),
+    ['The document’s primary language is not specified.']);
+});

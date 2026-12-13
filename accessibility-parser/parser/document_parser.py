@@ -310,11 +310,15 @@ def _html(path):
     for node in unwanted:
         if node.name is not None:
             node.decompose()
+    id_nodes = {}
     for node in candidates:
-        if node.name is None:
+        # Elements inside a removed <template> or <noscript> are decomposed too.
+        if node.name is None or node.decomposed:
             continue
         if node.has_attr('id'):
             ids.setdefault(str(node['id']), node)
+            if str(node['id']).strip():
+                id_nodes.setdefault(str(node['id']), []).append(node)
         if node.name == 'label' and node.has_attr('for'):
             labels.setdefault(str(node['for']), []).append(node)
     root = soup.body or soup
@@ -450,6 +454,17 @@ def _html(path):
             hidden = aria_hidden(node)
             if hidden:
                 continue
+            # Observations that apply to any element: a positive tabindex and a
+            # language declared on part of the page.
+            tabindex = str(node.get('tabindex') or '').strip()
+            if re.fullmatch(r'\+?[0-9]+', tabindex) and int(tabindex) > 0 and not styles.hidden(node):
+                _add(elements, {'type':'focus_order', 'tabindex':int(tabindex),
+                                'text':_clean(node.get_text(' ', strip=True)) or f'<{name}>',
+                                'location':loc(node)})
+            if node.has_attr('lang') and not styles.hidden(node):
+                _add(elements, {'type':'language_part', 'language':str(node['lang']),
+                                'text':_clean(node.get_text(' ', strip=True)) or f'<{name}>',
+                                'location':loc(node)})
             if name in headings:
                 item={'type':'heading','level':int(name[1]),'text':_clean(node.get_text(' ',strip=True)),'location':loc(node)}
                 add_semantic_text(item, node)
@@ -468,6 +483,22 @@ def _html(path):
                     _add(elements, {'type':'form_control', 'control_type':input_type,
                                     'labelled':bool(label), 'text':label or input_type,
                                     'location':loc(node)})
+            elif name == 'iframe':
+                # Fallback content inside a frame is not rendered, so it is not walked.
+                if not styles.hidden(node):
+                    frame_name = aria_name(node) or _clean(node.get('title'))
+                    _add(elements, {'type':'frame', 'labelled':bool(frame_name),
+                                    'text':frame_name or _clean(node.get('src')) or 'Frame',
+                                    'src':node.get('src'), 'location':loc(node)})
+            elif name == 'video':
+                # A <track> with no kind defaults to subtitles, which also carry dialogue.
+                if not styles.hidden(node):
+                    captions = any(str(track.get('kind') or 'subtitles').strip().lower() in ('captions', 'subtitles')
+                                   for track in node.find_all('track', recursive=False))
+                    source = node.get('src') or next((s.get('src') for s in node.find_all('source', recursive=False)
+                                                      if s.get('src')), None)
+                    _add(elements, {'type':'media', 'media_type':'video', 'has_captions':captions,
+                                    'text':_clean(source) or 'Video', 'src':source, 'location':loc(node)})
             elif not hidden and name=='a' and node.has_attr('href') and not styles.hidden(node):
                 link_name = aria_name(node) or content_name(node) or _clean(node.get('title'))
                 item={'type':'link','text':link_name,
@@ -501,6 +532,15 @@ def _html(path):
             else: pending.append(iter(node.children))
     if not aria_hidden(root) and not any(aria_hidden(parent) for parent in root.parents):
         walk(root)
+    # Duplicate IDs break label and ARIA references even on hidden elements, so
+    # every occurrence after the first is reported, at the second element.
+    for ident, nodes in id_nodes.items():
+        if len(nodes) > 1:
+            second = nodes[1]
+            location = {'line':second.sourceline} if second.sourceline else {}
+            location['selector'] = '#' + ident
+            _add(elements, {'type':'duplicate_id', 'id':ident, 'count':len(nodes),
+                            'text':ident, 'location':location})
     return {'metadata':metadata,'elements':elements,
             'parser_info':{'format':'html','reading_order':'DOM order',
                            'limitations':['External stylesheets (<link>) are not fetched; embedded <style> and inline styles are evaluated',

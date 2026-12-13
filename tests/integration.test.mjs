@@ -349,3 +349,23 @@ test('PDF reports scan and reading-order review notes by page, and flags only th
   assert.equal(mismatch.review_notes[0].page, 1);
   assert.match(mismatch.review_notes[0].description, /tag order may differ/);
 });
+
+test('HTML reports untitled frames, uncaptioned video, positive tabindex, invalid section languages, and duplicate IDs', async () => {
+  const html = `<!doctype html><html lang="en"><head><title>Lecture</title></head><body>
+<h1>Lecture</h1>
+<iframe id="player" src="https://video.example/embed/1"></iframe>
+<iframe src="https://video.example/embed/2" title="Lecture 3 video"></iframe>
+<video id="raw" src="lecture.mp4" controls></video>
+<video src="captioned.mp4" controls><track kind="captions" src="captions.vtt" srclang="en"></video>
+<button id="go" tabindex="3">Start</button>
+<p id="quote" lang="french">Bonjour</p><p lang="fr">Salut</p>
+<p id="go">Duplicate</p>
+</body></html>`;
+  const response = await upload(base, html, {type:'text/html', name:'media.html'});
+  assert.equal(response.status, 200);
+  const report = parseReport(await response.json());
+  assert.deepEqual(report.issues.map(i => [i.wcag_criterion, i.location?.selector, i.location?.line]), [
+    ['4.1.2','#player',3], ['1.2.2','#raw',5], ['2.4.3','#go',7], ['3.1.2','#quote',8], ['4.1.1','#go',9]]);
+  const levelA = parseReport(await (await upload(base, html, {type:'text/html', name:'media.html', level:'A'})).json());
+  assert.deepEqual(criteria(levelA), ['4.1.2','1.2.2','2.4.3','4.1.1']);
+});

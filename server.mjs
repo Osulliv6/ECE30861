@@ -108,7 +108,7 @@ async function remediateRequest(req, res, parserOptions) {
       try {
         selected = JSON.parse(selection);
         if (preview || !Array.isArray(selected) || selected.length !== new Set(selected).size ||
-            !selected.every(id => typeof id === 'string' && /^(language|title|heading|empty-heading|table|contrast)-[1-9][0-9]*$/.test(id))) throw new Error();
+            !selected.every(id => typeof id === 'string' && /^(language|title|heading|empty-heading|table|contrast|alt-text)-[1-9][0-9]*$/.test(id))) throw new Error();
       } catch {
         return failure(res,400,'INVALID_SELECTION','Send selected_changes as a JSON array of repair IDs from the preview.');
       }

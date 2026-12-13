@@ -1,5 +1,5 @@
 import { API_BASE_URL, REQUEST_TIMEOUT_MS } from './config.js';
-import { ApiError, normalizeBaseUrl, parseFormats, acceptedTypes, validateFile, parseReport, parseRepairPreview, parseRemediation, base64ToBytes, requestJson, describeLocation } from './core.js';
+import { ApiError, normalizeBaseUrl, parseFormats, acceptedTypes, validateFile, parseReport, parseRepairPreview, parseRemediation, base64ToBytes, requestJson, describeLocation, reportToCsv } from './core.js';
 import { sampleIssues, sampleClean } from './samples.js';
 const $ = id => document.getElementById(id);
 const state = {base:API_BASE_URL,formats:null,file:null,report:null,busy:false,controller:null,connectionController:null,requestId:0,sample:false,documentName:'',level:'AA',interval:null,repair:null};
@@ -16,7 +16,7 @@ function clearPreview() {
   $('preview-changes').replaceChildren();
   $('apply-repairs').disabled = true;
 }
-function clearReport() { clearPreview(); state.report=null;state.repair=null;$('repair').hidden=true;state.sample=false;$('report').hidden=true;$('export-button').hidden=true;$('empty-state').hidden=false;$('notice').hidden=true;$('findings').replaceChildren(); }
+function clearReport() { clearPreview(); state.report=null;state.repair=null;$('repair').hidden=true;state.sample=false;$('report').hidden=true;$('export-button').hidden=true;$('csv-button').hidden=true;$('empty-state').hidden=false;$('notice').hidden=true;$('findings').replaceChildren(); }
 function refreshButton() {
   $('analyze-button').disabled=$('repair-button').disabled=state.busy || !state.formats || !state.file;
   $('action-hint').textContent=state.busy?'Your document is being processed.':!state.formats?'Connect the analysis service to start a check.':!state.file?'Choose a supported document to start.':'Ready to check. Suggested fixes will appear in the report.';
@@ -57,10 +57,10 @@ $('drop-zone').addEventListener('drop',e=>{
 window.addEventListener('dragover',e=>e.preventDefault());window.addEventListener('drop',e=>e.preventDefault());
 function addText(parent,tag,className,text) { const el=document.createElement(tag);el.className=className;el.textContent=text;parent.append(el);return el; }
 function renderFindings() {
-  const filter=$('severity-filter').value;
-  const issues=state.report.issues.filter(x=>filter==='all' || x.severity===filter);
+  const filter=$('severity-filter').value, criterion=$('criterion-filter').value;
+  const issues=state.report.issues.filter(x=>(filter==='all' || x.severity===filter) && (criterion==='all' || x.wcag_criterion===criterion));
   $('findings').replaceChildren();$('filter-count').textContent=`${issues.length} of ${state.report.issues.length}`;
-  if(!issues.length && state.report.issues.length) addText($('findings'),'p','no-findings','No findings match this severity. Choose All findings to see the complete report.');
+  if(!issues.length && state.report.issues.length) addText($('findings'),'p','no-findings','No findings match these filters. Choose All findings and All criteria to see the complete report.');
   for(const issue of issues){
     const article=document.createElement('article');article.className='finding';
     const meta=document.createElement('div');meta.className='finding-meta';
@@ -74,7 +74,7 @@ function renderFindings() {
 }
 function renderReport(report,{sample=false,name=state.documentName,level=state.level}={}){
   state.report=report;state.sample=sample;state.documentName=name;state.level=level;
-  $('empty-state').hidden=true;$('notice').hidden=true;$('report').hidden=false;$('export-button').hidden=false;
+  $('empty-state').hidden=true;$('notice').hidden=true;$('report').hidden=false;$('export-button').hidden=false;$('csv-button').hidden=false;
   $('sample-banner').hidden=!sample;$('sample-reset').hidden=!sample;
   $('report-label').textContent=sample?'EXAMPLE REVIEW':'COMPLETED REVIEW';
   const n=report.issues.length;
@@ -90,11 +90,14 @@ function renderReport(report,{sample=false,name=state.documentName,level=state.l
     addText(item,'p','fix',note.suggested_fix);
     return item;
   }));
-  $('filter-bar').hidden=n===0;$('severity-filter').value='all';renderFindings();
+  // Criterion options reflect only the criteria present in this report, in WCAG order.
+  const criteria=[...new Set(report.issues.map(i=>i.wcag_criterion))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
+  $('criterion-filter').replaceChildren(new Option('All criteria','all'),...criteria.map(c=>new Option(`WCAG ${c}`,c)));
+  $('filter-bar').hidden=n===0;$('severity-filter').value='all';$('criterion-filter').value='all';renderFindings();
   announce(`${sample?'Sample report. ':''}${n?`${n} findings to review.`:'No supported violations detected. This does not certify full compliance.'}${reviewNotes.length?` ${reviewNotes.length} manual review ${reviewNotes.length===1?'note':'notes'}.`:''}`);
   $('report-title').focus();
 }
-$('severity-filter').addEventListener('change',()=>{renderFindings();announce($('filter-count').textContent+' findings shown.');});
+for (const id of ['severity-filter','criterion-filter']) $(id).addEventListener('change',()=>{renderFindings();announce($('filter-count').textContent+' findings shown.');});
 $('sample-issues').addEventListener('click',()=>renderReport(sampleIssues,{sample:true,name:'Example course handout.pdf',level:'AA'}));
 $('sample-clean').addEventListener('click',()=>renderReport(sampleClean,{sample:true,name:'Example course handout.pdf',level:'AA'}));
 $('sample-reset').addEventListener('click',()=>{clearReport();$('sample-issues').focus();});
@@ -208,6 +211,12 @@ $('export-button').addEventListener('click',()=>{
   const data={...state.report,...(repair?{repair}:{}),frontend_context:{document_name:state.documentName,wcag_level:state.level,sample:state.sample,scope_note:'Only supported checks were evaluated; this report does not certify full ADA or WCAG compliance.'}};
   const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
   const a=document.createElement('a');a.href=url;a.download=state.sample?'sample-accessibility-report.json':'accessibility-report.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);announce('JSON report downloaded.');
+});
+$('csv-button').addEventListener('click',()=>{
+  if(!state.report)return;
+  // A byte-order mark lets spreadsheet programs read the UTF-8 text correctly.
+  const url=URL.createObjectURL(new Blob(['\ufeff'+reportToCsv(state.report.issues)],{type:'text/csv'}));
+  const a=document.createElement('a');a.href=url;a.download=state.sample?'sample-accessibility-report.csv':'accessibility-report.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);announce('CSV report downloaded.');
 });
 async function connect(base,{silent=false}={}){
   state.connectionController?.abort();const controller=new AbortController();state.connectionController=controller;

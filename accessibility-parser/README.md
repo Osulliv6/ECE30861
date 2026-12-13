@@ -6,7 +6,7 @@ The Python parser extracts document structure and styling into JSON for the [WCA
 
 | Format | What the parser extracts |
 | --- | --- |
-| HTML | Headings, text runs, images, accessible names, links, form controls, tables, title, language, and supported colors from embedded and inline CSS. HTML above 150,000 elements is rejected. |
+| HTML | Headings, text runs, images, accessible names, links, form controls, tables, iframes, videos and their caption tracks, positive `tabindex` values, `lang` attributes on page sections, duplicate IDs, title, language, and supported colors from embedded and inline CSS. HTML above 150,000 elements is rejected. |
 | DOCX | Paragraphs, heading and outline levels, image descriptions, hyperlinks, tables, headers and footers, metadata, document-default language, and run styling. |
 | PDF | Page text, URI links, metadata, and text styling. Tagged PDFs can also supply headings, figure descriptions, and table structure. Scan and reading-order checks can produce page-specific review notes. |
 | TXT | Nonempty UTF-8 lines with line locations. |

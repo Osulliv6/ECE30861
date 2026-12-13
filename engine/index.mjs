@@ -1,7 +1,7 @@
 // Accessibility analysis / WCAG engine.
 // Input: a parsed document (see README "Accessibility engine" for the format).
 // Output: the shared report contract consumed by the frontend: {issues:[...], message?}.
-import { checkAltText, checkHeadings, checkContrast, checkLinks, checkTables, checkMetadata, checkTagging, checkFormLabels, pdfReviewNotes } from './checks.mjs';
+import { checkAltText, checkHeadings, checkContrast, checkLinks, checkTables, checkMetadata, checkTagging, checkFormLabels, checkFrames, checkMedia, checkFocusOrder, checkLanguageParts, checkDuplicateIds, pdfReviewNotes } from './checks.mjs';
 
 export class EngineError extends Error {
   constructor(message, code = 'INVALID_PARSED_DOCUMENT') { super(message); this.name = 'EngineError'; this.code = code; }
@@ -10,17 +10,21 @@ export class EngineError extends Error {
 // Every criterion the engine can report, with its WCAG 2.1 conformance level.
 export const SUPPORTED_CRITERIA = {
   '1.1.1':{name:'Non-text Content',level:'A'},
+  '1.2.2':{name:'Captions (Prerecorded)',level:'A'},
   '1.3.1':{name:'Info and Relationships',level:'A'},
   '1.4.3':{name:'Contrast (Minimum)',level:'AA'},
   '2.4.2':{name:'Page Titled',level:'A'},
+  '2.4.3':{name:'Focus Order',level:'A'},
   '2.4.4':{name:'Link Purpose (In Context)',level:'A'},
   '2.4.6':{name:'Headings and Labels',level:'AA'},
   '3.1.1':{name:'Language of Page',level:'A'},
+  '3.1.2':{name:'Language of Parts',level:'AA'},
+  '4.1.1':{name:'Parsing',level:'A'},
   '4.1.2':{name:'Name, Role, Value',level:'A'},
 };
 
 export const NO_ISSUE_MESSAGE = 'No supported violations were detected. This does not certify full ADA or WCAG compliance.';
-const CHECKS = [checkMetadata, checkTagging, checkAltText, checkHeadings, checkContrast, checkLinks, checkTables, checkFormLabels];
+const CHECKS = [checkMetadata, checkTagging, checkAltText, checkHeadings, checkContrast, checkLinks, checkTables, checkFormLabels, checkFrames, checkMedia, checkFocusOrder, checkLanguageParts, checkDuplicateIds];
 const LEVELS = ['A','AA'];
 
 export function validateParsedDocument(doc) {
