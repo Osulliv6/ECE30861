@@ -285,6 +285,29 @@ def _docx(path):
                                           'Only explicitly marked Word heading styles and header rows are authoritative',
                                           'Header/footer extraction is by section, not visual page order']}}
 
+# Restrict elision to a simple full document with a text-only title and no
+# styles. The body may contain whitespace and empty, attribute-free inline
+# formatting elements. Those elements have no accessible content or metadata.
+_PLAIN_HTML_SHELL = re.compile(
+    r'\s*<!doctype html>\s*<html(?: lang="[^"<>]*")?>\s*'
+    r'<head>\s*(?:<title>[^<>]*</title>\s*)?</head>\s*'
+    r'<body>(?P<body>.*?)</body>\s*</html>\s*',
+    re.I | re.S,
+)
+_EMPTY_INLINE = re.compile(r'<(b|em|i|small|span|strong|u)></\1>', re.I)
+
+
+def _elide_empty_inline_body(raw: str) -> str:
+    shell = _PLAIN_HTML_SHELL.fullmatch(raw)
+    if not shell:
+        return raw
+    body = _EMPTY_INLINE.sub('', shell['body'])
+    if body.strip():
+        return raw
+    start, end = shell.span('body')
+    return raw[:start] + body + raw[end:]
+
+
 def _html(path):
     from bs4 import BeautifulSoup, Comment, NavigableString, Tag
     raw=Path(path).read_text(encoding='utf-8-sig')
@@ -293,6 +316,7 @@ def _html(path):
     # 150,000 DOM nodes first. The limited builder remains a second guard against
     # future changes that bypass this preflight.
     _check_html_complexity(raw)
+    raw = _elide_empty_inline_body(raw)
     # BeautifulSoup creates a connected tree. Repeated cyclic-GC sweeps during
     # construction cannot reclaim its live nodes and compete for the CPU budget.
     # The CLI parses one upload per process, and the bounded tree stays live here.

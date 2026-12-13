@@ -266,3 +266,24 @@ def test_docx_heading_levels_follow_outline_properties_and_base_styles(tmp_path)
         ('Inherited heading', 2), ('Direct heading', 3), ('Body override', None),
         ('Built-in heading', 1),
     ]
+
+
+def test_empty_inline_elision_preserves_metadata_and_falls_back_for_meaningful_content(tmp_path):
+    from parser import document_parser
+
+    shell = '<!doctype html><html lang="en"><head><title>Course</title></head><body>{}</body></html>'
+    plain = shell.format('<i></i>\n<strong></strong>')
+    assert document_parser._elide_empty_inline_body(plain) == shell.format('\n')
+    path = tmp_path / 'course.html'
+    path.write_text(plain, encoding='utf-8')
+    parsed = document_parser.parse_document(path)
+    assert parsed['metadata']['title'] == 'Course'
+    assert parsed['metadata']['language'] == 'en'
+    assert parsed['elements'] == []
+
+    for body in ('<i tabindex="2"></i>', '<span lang="invalid!"></span>', '<i>Text</i>', '<!--<i></i>-->'):
+        page = shell.format(body)
+        assert document_parser._elide_empty_inline_body(page) == page
+
+    styled = plain.replace('</head>', '<style>i {color:red}</style></head>')
+    assert document_parser._elide_empty_inline_body(styled) == styled
