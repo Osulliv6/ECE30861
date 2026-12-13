@@ -62,16 +62,25 @@ async function readUpload(req, res) {
 
 function uploadFailure(res, error) {
   if (error?.code === 'FILE_TOO_LARGE') return failure(res,413,'FILE_TOO_LARGE','The file exceeds the 10 MB service limit.');
-  if (error instanceof ParserError) { res.logFields = {detail:error.message}; return failure(res,error.status,error.code,error.message); }
-  if (error instanceof EngineError) { res.logFields = {detail:error.message}; return failure(res,503,'PROCESSING_UNAVAILABLE','The file could not be evaluated.'); }
+  if (error instanceof ParserError) { res.logFields = {...res.logFields, detail:error.message}; return failure(res,error.status,error.code,error.message); }
+  if (error instanceof EngineError) { res.logFields = {...res.logFields, detail:error.message}; return failure(res,503,'PROCESSING_UNAVAILABLE','The file could not be evaluated.'); }
   return failure(res,400,'MALFORMED_REQUEST','The upload could not be read.');
 }
 
 async function analyzeRequest(req, res, parserOptions) {
+  const started = performance.now();
   try {
     const upload = await readUpload(req,res);
     if (!upload) return;
-    return sendJson(res,200,analyze(await parseUpload(upload.file.data,FORMATS[upload.type].ext,parserOptions),{wcagLevel:upload.fields.level}));
+    res.logFields = {upload_bytes:upload.file.data.length, format:upload.type,
+      intake_ms:Math.round(performance.now() - started)};
+    const processingStarted = performance.now();
+    try {
+      const parsed = await parseUpload(upload.file.data, FORMATS[upload.type].ext, parserOptions);
+      return sendJson(res, 200, analyze(parsed, {wcagLevel:upload.fields.level}));
+    } finally {
+      res.logFields.processing_ms = Math.round(performance.now() - processingStarted);
+    }
   } catch (error) { return uploadFailure(res,error); }
 }
 
@@ -160,7 +169,8 @@ function logRequest(log, req, res, path, started) {
 }
 
 // testerOptions: {timeoutMs} for calls the tester makes to a target system. log: receives each log line.
-export function createServer({allowedOrigins = (process.env.CORS_ORIGINS || 'http://127.0.0.1:3086,http://localhost:3086').split(','), parserOptions = {}, testerOptions = {}, log = line => console.log(line)} = {}) {
+export function createServer({release = process.env.RENDER_GIT_COMMIT, allowedOrigins = (process.env.CORS_ORIGINS || 'http://127.0.0.1:3086,http://localhost:3086').split(','), parserOptions = {}, testerOptions = {}, log = line => console.log(line)} = {}) {
+  const releaseHeaders = /^[0-9a-f]{40}$/i.test(release ?? '') ? {'X-Release-Commit':release} : {};
   const testApi = {system:createSystemInterface(), tester:createTesterInterface(testerOptions)};
   return http.createServer(async (req,res) => {
     const started = performance.now();
@@ -175,7 +185,7 @@ export function createServer({allowedOrigins = (process.env.CORS_ORIGINS || 'htt
       if (req.method !== route.method) return sendJson(res,405,{message:`Use ${route.method} for ${path}.`,source:route.source},{Allow:route.method});
       return testEndpoint(res,route.source,()=>route.run(testApi,req,url));
     }
-    if (req.method === 'GET' && path === '/health') return sendJson(res,200,{status:'ok'});
+    if (req.method === 'GET' && path === '/health') return sendJson(res,200,{status:'ok'},releaseHeaders);
     if (req.method === 'GET' && path === '/formats') return sendJson(res,200,{supported_mime_types:SUPPORTED_MIME_TYPES,max_file_size_mb:10});
     if (req.method === 'POST' && path === '/analyze') return analyzeRequest(req,res,parserOptions);
     if (req.method === 'POST' && path === '/remediate') return remediateRequest(req,res,parserOptions);

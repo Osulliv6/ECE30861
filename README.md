@@ -42,7 +42,7 @@ Supported formats are HTML, PDF, DOCX, and plain text, up to 10 MiB (10 × 1,048
 | 413 | `FILE_TOO_LARGE` | File over 10 MB |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | Unsupported file type |
 | 422 | `UNPROCESSABLE_FILE` | Empty, corrupt, or mismatched file |
-| 503 | `PROCESSING_UNAVAILABLE`, `PROCESSING_TIMEOUT` | Parser unavailable or timed out |
+| 503 | `PROCESSING_UNAVAILABLE` | Parser unavailable or timed out; the message distinguishes the two |
 
 Project API errors use the Phase 2 contract shape `{"code":"...","message":"..."}`. Test endpoint errors use `{"message":"...","source":"system"}`, as the cross-team spec requires: 400 for invalid requests, 404 for unknown sessions, and 409 for a duplicate session ID.
 

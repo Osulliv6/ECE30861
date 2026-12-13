@@ -21,6 +21,10 @@ jobs:
         run: pip install -r accessibility-parser/requirements.txt
       - name: Validate OpenAPI specifications
         run: pipx run openapi-spec-validator openapi/system.yaml openapi/tester.yaml
+      - name: Check JavaScript and Python syntax
+        run: |
+          git ls-files -z '*.js' '*.mjs' | xargs -0 -n 1 node --check
+          python -m compileall -q accessibility-parser/parser
       - name: Parser tests with line coverage (pytest-cov)
         working-directory: accessibility-parser
         run: python -m pytest -q --cov=parser --cov-report=term

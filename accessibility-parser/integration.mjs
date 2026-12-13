@@ -39,7 +39,7 @@ async function runParser(python, args, resultPath, timeoutMs, maxOutputBytes) {
     child.stdout.destroy(failure);
   };
   const timer = setTimeout(() => stop(
-    new ParserError('Document processing took too long.', 'PROCESSING_TIMEOUT', 503)
+    new ParserError('Document processing took too long.', 'PROCESSING_UNAVAILABLE', 503)
   ), timeoutMs);
   let bytes = 0;
   const limit = new Transform({

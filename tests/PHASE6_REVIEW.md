@@ -22,7 +22,7 @@ On the local branch, the 150,000-element case took 1.27–1.36 s and returned 20
 | --- | --- |
 | Test interface | `tests/test-interface.test.mjs` exercises setup and report. |
 | AC-06 | Run the guidance review below with a person who edits course materials. |
-| AC-09 | `tests/integration.test.mjs` simulates a missing and a hung parser. The 503 codes are `PROCESSING_UNAVAILABLE` and `PROCESSING_TIMEOUT`, respectively. |
+| AC-09 | `tests/integration.test.mjs` simulates a missing and a hung parser. Both cases return the shared 503 code `PROCESSING_UNAVAILABLE` with a cause-specific message. |
 | AC-10 | Integration tests check temp cleanup on success and failure. Server responses use `Cache-Control: no-store`. |
 | AC-11 | Inspect the deployed HTTPS endpoint and HTTP redirect behavior. Local loopback is intentionally HTTP. |
 | AC-12 | The local suite checks the accepted and rejected boundaries. Use the candidate deployment script for warm-host evidence. |
