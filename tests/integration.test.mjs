@@ -184,7 +184,9 @@ test('HTML element limit accepts exactly 150,000 and rejects 150,001 within 30 s
   const overStarted = performance.now();
   response = await upload(base, overLimit, {type:'text/html', name:'150001-elements.html'});
   assert.equal(response.status, 422);
-  assert.equal((await response.json()).code, 'UNPROCESSABLE_FILE');
+  const error = await response.json();
+  assert.equal(error.code, 'UNPROCESSABLE_FILE');
+  assert.match(error.message, /150,000-element limit/);
   assert.ok(performance.now() - overStarted < 30_000, 'over-limit document was not rejected promptly');
 });
 

@@ -23,6 +23,7 @@ SUPPORTED_MIME_TYPES = [
 EXTENSIONS = {'.docx': SUPPORTED_MIME_TYPES[0], '.pdf': SUPPORTED_MIME_TYPES[1],
               '.html': 'text/html', '.htm': 'text/html', '.txt': 'text/plain'}
 MAX_HTML_ELEMENTS = 150_000
+HTML_LIMIT_MESSAGE = f'HTML exceeds the {MAX_HTML_ELEMENTS:,}-element limit. Split the document and try again.'
 
 class ParseError(Exception):
     def __init__(self, code: str, message: str):
@@ -43,7 +44,7 @@ def _limited_html_builder():
         def handle_starttag(self, tag, attrs, handle_empty_element=True):
             self.start_tag_count += 1
             if self.start_tag_count > MAX_HTML_ELEMENTS:
-                raise ParseError('UNPROCESSABLE_FILE', 'HTML document exceeds the supported element limit.')
+                raise ParseError('HTML_ELEMENT_LIMIT', HTML_LIMIT_MESSAGE)
             super().handle_starttag(tag, attrs, handle_empty_element)
 
     class LimitedHTMLTreeBuilder(HTMLParserTreeBuilder):
@@ -76,7 +77,7 @@ def _check_html_complexity(raw: str):
         if not token.group().startswith('<!--'):
             count += 1
             if count > MAX_HTML_ELEMENTS:
-                raise ParseError('UNPROCESSABLE_FILE', 'HTML document exceeds the supported element limit.')
+                raise ParseError('HTML_ELEMENT_LIMIT', HTML_LIMIT_MESSAGE)
 
 def _add(elements, item):
     elements.append(item)

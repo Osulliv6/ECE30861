@@ -86,6 +86,9 @@ async function withUpload(bytes, extension, {python = defaultPython, timeoutMs =
       if (parsed.error.code === 'INVALID_SELECTION') {
         throw new ParserError('Selected edits no longer match the document. Preview repairs again.', 'INVALID_SELECTION', 400);
       }
+      if (parsed.error.code === 'HTML_ELEMENT_LIMIT') {
+        throw new ParserError(parsed.error.message, 'UNPROCESSABLE_FILE', 422);
+      }
       const status = parsed.error.code === 'UNSUPPORTED_FILE_TYPE' ? 415 : 422;
       throw new ParserError('The file could not be evaluated.', status === 415 ? 'UNSUPPORTED_MEDIA_TYPE' : 'UNPROCESSABLE_FILE', status);
     }
