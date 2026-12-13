@@ -193,11 +193,20 @@ export const SUITE = [
     if (response.status !== 200) return unexpected(response, 'HTTP 200 over HTTPS');
     return pass('Connected to the target over HTTPS with certificate validation; other clients and redirects require separate inspection.');
   }},
+  {id:'T-21', name:'HTML nested 20,000 levels deep returns a report or structured rejection', run:async api => {
+    const htmlBody = '<h1>Deep</h1>' + '<div>'.repeat(20_000) + 'text' + '</div>'.repeat(20_000);
+    const response = await api.analyze({
+      bytes:html(htmlBody), type:'text/html', name:'deep.html', timeoutMs:30_000,
+    });
+    if (response.status === 200) return expectReport(response);
+    if (response.status === 422) return expectProjectError(response, 422);
+    return unexpected(response, 'HTTP 200 with a report or HTTP 422 with UNPROCESSABLE_FILE');
+  }},
 ];
 
 // Extra cases maintained by this team. They exercise WCAG behavior that is useful
-// for comparing implementations, but are kept separate from the pod's 19 agreed
-// cross-team cases until the pod explicitly adopts them.
+// for comparing implementations, but are kept separate from the default
+// cross-team suite until the pod explicitly adopts them.
 export const TEAM_EXTENSION_SUITE = [
   {id:'E-01', name:'Wrapped labels, select labels, and ARIA labels name form controls', run:async api => {
     const source = html('<label>Accept policy <input type="checkbox"></label>'
