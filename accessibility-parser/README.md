@@ -1,57 +1,34 @@
-# Prathum's document parser — ECE 30861 accessibility project
+# Document parser
 
-This module extracts document structure and style into JSON for the accessibility engine.
+The Python parser extracts document structure and styling into JSON for the [WCAG engine](../engine/). The engine uses that data to produce findings.
 
 ## Supported formats
 
-- **DOCX:** paragraphs, heading levels from paragraph and style outline properties, image descriptions, hyperlinks, tables, section headers and footers, metadata, and basic run formatting.
-- **HTML:** headings, text runs, images, links, form controls, tables, title, language, and contrast inputs from embedded stylesheets and inline styles. The parser caps HTML at 150,000 opening tags.
-- **PDF:** page text and URI links, metadata, and basic text styling. For tagged PDFs, the parser attempts to recover headings, figure descriptions, and table structure from the tags. Coverage depends on the available structure and page mappings.
-- **TXT:** nonempty UTF-8 lines, with line locations.
+| Format | What the parser extracts |
+| --- | --- |
+| HTML | Headings, text runs, images, accessible names, links, form controls, tables, title, language, and supported colors from embedded and inline CSS. HTML above 150,000 elements is rejected. |
+| DOCX | Paragraphs, heading and outline levels, image descriptions, hyperlinks, tables, headers and footers, metadata, document-default language, and run styling. |
+| PDF | Page text, URI links, metadata, and text styling. Tagged PDFs can also supply headings, figure descriptions, and table structure. Scan and reading-order checks can produce page-specific review notes. |
+| TXT | Nonempty UTF-8 lines with line locations. |
 
-The upload service enforces byte size and format validation. The parser reports which checks lack extracted data through `metadata.not_extracted`.
+## Run the parser directly
 
-## Install and run
+From this directory, create a virtual environment with Python 3.10 or newer and run the CLI against a checked-in Word fixture.
 
-Requires Python 3.10+ and the packages listed in `requirements.txt`.
-
-```bash
-python3 -m pip install -r requirements.txt
-python3 -m parser.cli path/to/sample.docx
-python3 -m pytest -q
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m parser.cli ../tests/fixtures/documents/course.docx
+.venv/bin/python -m pytest -q
 ```
 
-The CLI prints a single JSON object. A failure prints `{"error":{"code":"...","message":"..."}}` and exits nonzero. It is important that the backend **never** return `parser_info` as an accessibility certification.
+The CLI prints one JSON object. On failure, it prints `{"error":{"code":"...","message":"..."}}` and exits nonzero. On success, `metadata` contains document properties, `elements` contains extracted records, and `parser_info` describes the extraction and its limitations. The parser uses `metadata.not_extracted` to indicate unavailable information where applicable.
 
-## Integration in the group repo
+## Integration and limits
 
-`server.mjs` calls `parseUpload(bytes, extension)` from `integration.mjs`. That function writes the validated upload to a private temporary directory, runs `python -m parser.cli` from this folder with a 25-second timeout, and deletes the directory in a `finally` block. Parser errors map to HTTP 422 (unreadable document) or 415 (unsupported type). A missing, crashing, or timed-out parser maps to 503. Create the virtual environment at `accessibility-parser/.venv`, which the server finds automatically, or set `PYTHON`.
-
-The CLI redirects library output to stderr while parsing, so stdout contains only the JSON result. PyMuPDF 1.28 prints a deprecation warning to stdout when `fitz` is imported, which would otherwise break the JSON output, so the parser imports `pymupdf`.
-
-Example shape passed to the engine:
-
-```json
-{
-  "metadata":{"title":"Syllabus","language":"en-US","format":"docx"},
-  "elements":[
-    {"type":"heading","level":1,"text":"Syllabus","location":{"line":1}},
-    {"type":"image","alt":null,"decorative":false,"src":"Picture 1","location":{"line":2}},
-    {"type":"table","rows":3,"has_header_row":false,"has_header_column":false,"layout":false,"location":{"line":3}}
-  ],
-  "parser_info":{"format":"docx","reading_order":"...","limitations":[]}
-}
-```
-
-## Boundaries and known limitations
-
-- HTML locations use element visitation order. DOCX locations use document element positions and may include section and header or footer metadata. PDF locations use page numbers when available.
-- DOCX table header detection uses explicit repeating-row markers. DOCX contrast uses basic run styling and assumes a white background. Floating objects, text boxes, and some drawing types have limited coverage.
-- HTML contrast supports a subset of CSS. External stylesheets are never fetched. Conditional rules, custom properties, gradients, and background images can limit contrast evaluation.
-- PDF analysis is partial. Missing tags or incomplete structure can prevent heading, table, and image checks. Scanned text requires OCR. PDF contrast assumes a white background.
-- Automatic remediation covers selected mechanical fixes. Review repaired documents for intended headings, table headers, and unchanged reading experience.
-- No file is uploaded to third parties. No LLM API is called.
-
-## Implementation ownership
-
-Prathum: `parser/`, tests, format coverage, and parser-engine handoff. Kathleen: WCAG rules/report. Gabriel: upload validation/server/runtime and endpoint deployment. Aarnav: frontend/report display.
+- [The Node bridge](integration.mjs) writes the validated upload to a private temporary directory and runs the parser with a 25-second timeout. It enforces a 64 MiB parser output cap and deletes the temporary files after processing. The [system API](../openapi/system.yaml) describes how parser failures become HTTP errors.
+- HTML locations use source lines where available. DOCX locations describe document positions rather than rendered pages. PDF locations can include page numbers.
+- HTML analysis uses supported embedded and inline CSS. External stylesheets, scripts, custom properties, and some conditional or visual styles are outside the supported checks.
+- Word table header detection uses explicit header-row markers. Contrast checks use supported text colors against white.
+- PDF structure checks depend on usable tags and page mappings. Optional local Tesseract with English data supports scan classification. Review notes help authors identify pages requiring a closer look.
+- The [repair workflow](../README.md#check-and-repair-a-document) applies selected mechanical edits to a copy. Layout, intent, and remaining findings should be reviewed by the author.
