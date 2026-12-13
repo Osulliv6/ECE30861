@@ -1,15 +1,15 @@
 # Prathum's document parser — ECE 30861 accessibility project
 
-This is **the document processing/parsing module**, not the backend, WCAG engine, or UI. It converts supported documents into the JSON structure consumed by Kathleen's `engine/index.mjs` (`analyze(parsedDocument, {wcagLevel:'AA'})`).
+This module extracts document structure and style into JSON for the accessibility engine.
 
 ## Supported formats
 
-- **DOCX:** paragraphs, built-in Heading 1–6 styles, image descriptions, tables, explicit table headers, hyperlinks, title/author, default language (when available), approximate body order, basic font styling.
-- **HTML:** DOM-order headings/text/images/links/tables, alt text, document title and language, inline CSS colors and font sizes; external stylesheets are not evaluated.
-- **PDF:** page-ordered text/images and URI links, basic text color/font size/bold, PDF metadata. **Important:** native PDF heading, table, and alt-text semantics are not reliably extracted. PDF output is a *partial* structural analysis, not a complete PDF accessibility audit.
-- **TXT:** lines of text only; no metadata, styling, heading semantics, or embedded images.
+- **DOCX:** paragraphs, heading levels from paragraph and style outline properties, image descriptions, hyperlinks, tables, section headers and footers, metadata, and basic run formatting.
+- **HTML:** headings, text runs, images, links, form controls, tables, title, language, and contrast inputs from embedded stylesheets and inline styles. The parser caps HTML at 150,000 opening tags.
+- **PDF:** page text and URI links, metadata, and basic text styling. For tagged PDFs, the parser attempts to recover headings, figure descriptions, and table structure from the tags. Coverage depends on the available structure and page mappings.
+- **TXT:** nonempty UTF-8 lines, with line locations.
 
-These choices are an implementation proposal. Confirm supported format claims with the team before `/formats` advertises them. The backend must enforce file size, content-type/magic-byte checks, cleanup, and upload security (not done in this parser).
+The upload service enforces byte size and format validation. The parser reports which checks lack extracted data through `metadata.not_extracted`.
 
 ## Install and run
 
@@ -45,11 +45,11 @@ Example shape passed to the engine:
 
 ## Boundaries and known limitations
 
-- `location.line` for DOCX means **body element sequence**, not an actual visual line. Page positions cannot be extracted without rendering. HTML `line` is **element visitation order**, not source-code line.
-- DOCX detects table headers only where Word explicitly marks header rows. It will not assume first-row text is a semantic header.
-- DOCX complex text-boxes, floating images, equations, headers/footers, comments, and some drawings aren't fully covered.
-- PDF is intentionally conservative: untagged lines aren't assigned fake heading levels; scanned PDFs need separate OCR and tagging analysis. PDF and TXT output sets `metadata.not_extracted` (for example `["alt_text","headings","tables"]` for PDF). The engine then skips those checks instead of reporting unknown values as missing.
-- Basic inline style extraction is not computed CSS; do not treat it as complete contrast inspection.
+- HTML locations use element visitation order. DOCX locations use document element positions and may include section and header or footer metadata. PDF locations use page numbers when available.
+- DOCX table header detection uses explicit repeating-row markers. DOCX contrast uses basic run styling and assumes a white background. Floating objects, text boxes, and some drawing types have limited coverage.
+- HTML contrast supports a subset of CSS. External stylesheets are never fetched. Conditional rules, custom properties, gradients, and background images can limit contrast evaluation.
+- PDF analysis is partial. Missing tags or incomplete structure can prevent heading, table, and image checks. Scanned text requires OCR. PDF contrast assumes a white background.
+- Automatic remediation covers selected mechanical fixes. Review repaired documents for intended headings, table headers, and unchanged reading experience.
 - No file is uploaded to third parties. No LLM API is called.
 
 ## Implementation ownership

@@ -7,6 +7,7 @@ import html
 import io
 import json
 import re
+from itertools import chain
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
@@ -74,17 +75,44 @@ def _rgb_from_int(value):
     if value is None: return None
     return f'#{int(value) & 0xffffff:06x}'
 
+def _docx_style_fonts(style):
+    seen = set()
+    while style is not None and style.style_id not in seen:
+        seen.add(style.style_id)
+        yield style.font
+        style = style.base_style
+
+
 def _style_from_runs(runs):
-    runs = [r for r in runs if (getattr(r,'text',None) or '').strip()]
-    if not runs: return {}
-    first = runs[0]
+    from docx.enum.dml import MSO_COLOR_TYPE
+
+    first = next((run for run in runs if (run.text or '').strip()), None)
+    if first is None:
+        return {}
     out = {}
-    if first.bold is not None: out['bold'] = bool(first.bold)
-    if first.font.size is not None: out['font_size_pt'] = round(first.font.size.pt, 2)
-    try:
-        if first.font.color and first.font.color.rgb:
-            out['color'] = '#' + str(first.font.color.rgb).lower()
-    except (AttributeError, ValueError): pass
+    if first.bold is not None:
+        out['bold'] = bool(first.bold)
+
+    # Paragraph.runs constructs each run with its owning paragraph as the parent.
+    paragraph_style = first._parent.style
+    fonts = chain((first.font,), _docx_style_fonts(first.style), _docx_style_fonts(paragraph_style))
+    color_found = False
+    for index, font in enumerate(fonts):
+        if 'font_size_pt' not in out and font.size is not None:
+            out['font_size_pt'] = round(font.size.pt, 2)
+        if not color_found:
+            try:
+                color = font.color
+                color_type = color.type
+                color_found = color_type is not None
+                # A style's theme color needs theme and tint resolution. Keep
+                # the existing direct-run behavior for cached RGB values.
+                if (index == 0 or color_type == MSO_COLOR_TYPE.RGB) and color.rgb is not None:
+                    out['color'] = '#' + str(color.rgb).lower()
+            except (AttributeError, ValueError):
+                color_found = True
+        if 'font_size_pt' in out and color_found:
+            break
     return out
 
 def _docx_links(paragraph):
@@ -110,12 +138,39 @@ def _docx_images(paragraph):
         yield {'type':'image','alt': im.get('alt'), 'decorative':False,
                'src': im.get('title') or None}
 
+def _docx_heading_level(paragraph):
+    from docx.oxml.ns import qn
+
+    def outline_level(element):
+        properties = element.find(qn('w:pPr'))
+        outline = properties.find(qn('w:outlineLvl')) if properties is not None else None
+        value = outline.get(qn('w:val'), '') if outline is not None else ''
+        return int(value) if re.fullmatch(r'[0-9]', value) else None
+
+    direct = outline_level(paragraph._p)
+    if direct is not None:
+        return direct + 1 if direct < 9 else None
+
+    seen = set()
+    style = paragraph.style
+    while style is not None and style.style_id not in seen:
+        seen.add(style.style_id)
+        inherited = outline_level(style.element)
+        if inherited is not None:
+            return inherited + 1 if inherited < 9 else None
+        # Preserve named built-in headings in files missing their outline metadata.
+        named = re.fullmatch(r'Heading\s*([1-6])', style.name or '', re.I)
+        if named:
+            return int(named[1])
+        style = style.base_style
+    return None
+
+
 def _docx_paragraph(paragraph, elements, location, standalone=True):
     text = _clean(paragraph.text)
-    style = paragraph.style.name if paragraph.style is not None else ''
-    match = re.match(r'^Heading\s*([1-6])$', style, re.I)
-    if match:
-        item = {'type':'heading','level':int(match.group(1)),'text':text,'location':location}
+    level = _docx_heading_level(paragraph)
+    if level is not None:
+        item = {'type':'heading','level':level,'text':text,'location':location}
         item.update(_style_from_runs(paragraph.runs)); _add(elements,item)
     elif text:
         item = {'type':'text','text':text,'standalone':standalone,'location':location}
@@ -126,20 +181,27 @@ def _docx_paragraph(paragraph, elements, location, standalone=True):
         img['location'] = location
         _add(elements,img)
 
+def _docx_row_repeats(row):
+    from docx.oxml.ns import qn
+    properties = row._tr.trPr
+    marker = properties.find(qn('w:tblHeader')) if properties is not None else None
+    return marker is not None and marker.get(qn('w:val'), 'true') in ('true', '1', 'on')
+
+
 def _docx_table(table, elements, location):
     from docx.oxml.ns import qn
     from docx.table import Table
     from docx.text.paragraph import Paragraph
-    if not table.rows:
+    rows = table.rows
+    if not rows:
         return
-    header = any(row._tr.trPr is not None and row._tr.trPr.find(qn('w:tblHeader')) is not None
-                 for row in table.rows)
-    _add(elements, {'type':'table', 'rows':len(table.rows),
-                    'has_header_row':bool(header), 'has_header_column':False,
+    # Repeating header rows must be contiguous from the top.
+    _add(elements, {'type':'table', 'rows':len(rows),
+                    'has_header_row':_docx_row_repeats(rows[0]), 'has_header_column':False,
                     'layout':False, 'location':location,
-                    'cells':[[cell.text for cell in row.cells] for row in table.rows]})
+                    'cells':[[cell.text for cell in row.cells] for row in rows]})
     seen_cells = set()
-    for row in table.rows:
+    for row in rows:
         for cell in row.cells:
             if cell._tc in seen_cells:
                 continue
@@ -265,20 +327,22 @@ def _html(path):
     def text_runs(tag):
         # Resolve formatting at the text node's own parent, not at its paragraph.
         runs = []
-        def collect(parent):
-            for child in parent.children:
-                if isinstance(child, NavigableString):
-                    style = styles.text_style(parent)
-                    if runs and runs[-1][1] == style:
-                        runs[-1][0] += str(child)
-                    else:
-                        runs.append([str(child), style])
-                elif isinstance(child, Tag) and child.name not in separate:
-                    if child.name == 'br' and runs:
-                        runs[-1][0] += ' '
-                    else:
-                        collect(child)
-        collect(tag)
+        pending = [iter(tag.children)]
+        while pending:
+            child = next(pending[-1], None)
+            if child is None:
+                pending.pop()
+            elif isinstance(child, NavigableString):
+                style = styles.text_style(child.parent)
+                if runs and runs[-1][1] == style:
+                    runs[-1][0] += str(child)
+                else:
+                    runs.append([str(child), style])
+            elif isinstance(child, Tag) and child.name not in separate:
+                if child.name == 'br' and runs:
+                    runs[-1][0] += ' '
+                else:
+                    pending.append(iter(child.children))
         return [(_clean(text), style) for text, style in runs if _clean(text)]
     def add_semantic_text(item, node):
         runs = text_runs(node)
@@ -293,14 +357,20 @@ def _html(path):
                 _add(elements, {'type':'text', 'text':text, 'standalone':False,
                                 'location':item['location'], **style})
     def walk(tag):
-        for node in tag.children:
-            if not isinstance(node,Tag): continue
+        pending = [iter(tag.children)]
+        while pending:
+            node = next(pending[-1], None)
+            if node is None:
+                pending.pop()
+                continue
+            if not isinstance(node, Tag):
+                continue
             name=node.name.lower()
             if re.fullmatch(r'h[1-6]',name):
                 item={'type':'heading','level':int(name[1]),'text':_clean(node.get_text(' ',strip=True)),'location':loc(node)}
                 add_semantic_text(item, node)
                 # Links/images inside headings still need independent checks.
-                walk(node)
+                pending.append(iter(node.children))
             elif name=='img':
                 # Keep the existing engine contract: effective accessible name in alt.
                 # An explicit empty alt remains decorative unless ARIA supplies a name.
@@ -333,7 +403,7 @@ def _html(path):
                 item={'type':'link','text':link_name,
                       'href':node.get('href'),'location':loc(node)}
                 add_semantic_text(item, node)
-                walk(node)
+                pending.append(iter(node.children))
             elif name=='table':
                 rows = own_rows(node)  # excludes rows of nested tables
                 row_count, header_row, header_col = table_semantics(node, rows)
@@ -343,8 +413,10 @@ def _html(path):
                                 'layout': str(node.get('role') or '').lower() in ('presentation', 'none'),
                                'caption':_clean(node.caption.get_text(' ',strip=True)) if node.caption else '',
                                'location':loc(node)})
-                for r in rows:
-                    for c in r.find_all(['td','th'],recursive=False): walk(c)
+                children = (child for row in rows
+                            for cell in row.find_all(['td', 'th'], recursive=False)
+                            for child in cell.children)
+                pending.append(children)
             elif name in ('p','li','blockquote','pre','figcaption'):
                 runs = text_runs(node)
                 if runs:
@@ -353,8 +425,8 @@ def _html(path):
                         _add(elements, {'type':'text', 'text':text,
                                         'standalone':len(runs)==1,
                                         'location':location, **style})
-                walk(node)
-            else: walk(node)
+                pending.append(iter(node.children))
+            else: pending.append(iter(node.children))
     walk(root)
     return {'metadata':metadata,'elements':elements,
             'parser_info':{'format':'html','reading_order':'DOM order',

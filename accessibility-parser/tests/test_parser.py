@@ -218,3 +218,51 @@ def test_docx_header_footer_across_sections_no_duplicates(tmp_path):
     doc.save(path)
     parsed = parse_document(path)
     assert sum(e.get('text') == 'Shared header' for e in parsed['elements']) == 1
+
+
+@pytest.mark.parametrize("wrapper", ["div", "span"])
+def test_html_handles_nesting_deeper_than_python_recursion_limit(tmp_path, wrapper):
+    depth = 1200
+    nested = f'<{wrapper}>' * depth + 'Deep text' + f'</{wrapper}>' * depth
+    body = f'<p>{nested}</p>' if wrapper == 'span' else nested.replace('Deep text', '<p>Deep text</p>')
+    path = tmp_path / 'nested.html'
+    path.write_text(f'<body style="color: navy; background: white; font-size: 20px; font-weight: bold">'
+                    f'{body}<p>Next paragraph</p></body>', encoding='utf-8')
+    items = parse_document(path)['elements']
+    assert [item['text'] for item in items] == ['Deep text', 'Next paragraph']
+    assert [item['location']['line'] for item in items] == [1, 2]
+    for item in items:
+        assert item['color'] == '#000080'
+        assert item['background'] == '#ffffff'
+        assert item['font_size_pt'] == 15
+        assert item['bold'] is True
+
+
+def test_docx_heading_levels_follow_outline_properties_and_base_styles(tmp_path):
+    from docx.enum.style import WD_STYLE_TYPE
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    doc = Document()
+    derived = doc.styles.add_style('Course Section', WD_STYLE_TYPE.PARAGRAPH)
+    derived.base_style = doc.styles['Heading 2']
+    doc.add_paragraph('Inherited heading', style=derived)
+
+    def outline_level(properties, value):
+        outline = OxmlElement('w:outlineLvl')
+        outline.set(qn('w:val'), str(value))
+        properties.append(outline)
+
+    direct = doc.add_paragraph('Direct heading')
+    outline_level(direct._p.get_or_add_pPr(), 2)
+    ordinary = doc.add_paragraph('Body override', style=derived)
+    outline_level(ordinary._p.get_or_add_pPr(), 9)
+    doc.add_heading('Built-in heading', level=1)
+    path = tmp_path / 'outline.docx'
+    doc.save(path)
+
+    items = parse_document(path)['elements']
+    assert [(item['text'], item.get('level')) for item in items] == [
+        ('Inherited heading', 2), ('Direct heading', 3), ('Body override', None),
+        ('Built-in heading', 1),
+    ]

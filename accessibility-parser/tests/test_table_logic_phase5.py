@@ -25,3 +25,36 @@ def test_nested_table_has_own_rows():
     soup = BeautifulSoup('<table><tr><td><table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table></td></tr><tr><td>End</td></tr></table>', 'html.parser')
     assert table_semantics(soup.table) == (2, False, False)
     assert table_semantics(soup.table.table) == (2, True, False)
+
+
+def test_large_table_classifies_rows_without_comparing_their_markup(monkeypatch):
+    from bs4 import Tag
+
+    table = BeautifulSoup(
+        '<table>' + '<tr><th>Column</th></tr>' * 256
+        + '<tr><th scope="row">Row</th><td>Value</td></tr>' * 256 + '</table>',
+        'html.parser',
+    ).table
+    original_eq = Tag.__eq__
+    row_comparisons = 0
+
+    def compare(left, right):
+        nonlocal row_comparisons
+        if left.name == 'tr' and isinstance(right, Tag) and right.name == 'tr':
+            row_comparisons += 1
+        return original_eq(left, right)
+
+    monkeypatch.setattr(Tag, '__eq__', compare)
+    assert table_semantics(table) == (512, True, True)
+    assert row_comparisons == 0
+
+
+def test_same_cell_markup_in_header_and_body_keeps_both_rows():
+    row = '<tr><td>Topic</td><th>Score</th></tr>'
+    table = BeautifulSoup(
+        f'<table><thead>{row}</thead><tbody>{row}'
+        '<tr><th scope="row">Quiz</th><td>10</td></tr></tbody></table>',
+        'html.parser',
+    ).table
+
+    assert table_semantics(table) == (3, True, False)
