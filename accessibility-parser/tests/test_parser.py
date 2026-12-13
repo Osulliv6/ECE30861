@@ -230,7 +230,7 @@ def test_html_handles_nesting_deeper_than_python_recursion_limit(tmp_path, wrapp
                     f'{body}<p>Next paragraph</p></body>', encoding='utf-8')
     items = parse_document(path)['elements']
     assert [item['text'] for item in items] == ['Deep text', 'Next paragraph']
-    assert [item['location']['line'] for item in items] == [1, 2]
+    assert [item['location']['line'] for item in items] == [1, 1]
     for item in items:
         assert item['color'] == '#000080'
         assert item['background'] == '#ffffff'

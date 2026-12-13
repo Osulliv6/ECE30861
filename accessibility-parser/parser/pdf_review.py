@@ -70,9 +70,9 @@ def reading_order_differs(blocks, tag_order):
 def scan_candidate(page, text_blocks):
     if any(any(char.isalnum() for char in block_text(block)) for block in text_blocks):
         return False
-    area = page.rect.get_area()
+    area = page.rect.width * page.rect.height
     return bool(area) and any(
-        (fitz.Rect(image['bbox']) & page.rect).get_area() >= 0.6 * area
+        abs(fitz.Rect(image['bbox']) & page.rect) >= 0.6 * area
         for image in page.get_image_info()
     )
 
@@ -93,7 +93,7 @@ class ScanOCR:
         self.remaining -= 1
         started = monotonic()
         try:
-            zoom = min(150 / 72, math.sqrt(OCR_MAX_PIXELS / page.rect.get_area()))
+            zoom = min(150 / 72, math.sqrt(OCR_MAX_PIXELS / abs(page.rect)))
             image = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), colorspace=fitz.csGRAY)
             timeout = self.time_left - (monotonic() - started)
             if timeout <= 0:
