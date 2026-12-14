@@ -86,6 +86,33 @@ test('tester runs the full suite against this system once and stores an unchange
   assert.deepEqual(await (await fetch(`${base}/tester/test/report?session_id=${session_id}`)).json(), report);
 });
 
+test('registered own system reports isolated outage and cleanup evidence; peers get shared cases only', async () => {
+  const shared = [SUITE.find(t => t.id === 'T-03')];
+  const tester = await listen(createServer({ownSystemUrl:base, testerOptions:{suite:shared}}));
+  const run = async target_url => {
+    const setup = await post(`${tester}/tester/test/setup`, {target_url});
+    assert.equal(setup.status, 201);
+    const {session_id} = await setup.json();
+    const response = await post(`${tester}/tester/test/run`, {session_id});
+    assert.equal(response.status, 200);
+    const report = await response.json();
+    assert.deepEqual(await (await fetch(`${tester}/tester/test/report?session_id=${session_id}`)).json(), report);
+    return report;
+  };
+  const own = await run(base);
+  assert.deepEqual(own.results.map(r => [r.test_id, r.outcome]), [
+    ['T-03', 'pass'], ['OWN-01', 'pass'], ['OWN-02', 'pass'],
+  ]);
+  assert.equal(own.coverage.system.covered, 8);
+  assert.equal(own.coverage.model.covered, 2);
+
+  const peer = await listen(createServer());
+  const outgoing = await run(peer);
+  assert.deepEqual(outgoing.results.map(r => [r.test_id, r.outcome]), [['T-03', 'pass']]);
+  assert.equal(outgoing.coverage.system.covered, 6);
+  assert.equal(outgoing.coverage.model.covered, 1);
+});
+
 test('tester setup validates target_url and forwards or explains system setup failures', async () => {
   for (const target_url of ['ftp://x.edu', 'https://u:p@x.edu', 'https://x.edu?q=1', 'not a url', 42]) {
     const r = await post(`${base}/tester/test/setup`, {target_url});

@@ -252,7 +252,7 @@ export const TEAM_EXTENSION_SUITE = [
   }},
 ];
 
-// Count items for which a shared test reached a pass/fail verdict.
+// Count items exercised by the shared tests or the isolated own-system checks.
 function podCoverage(spec, results) {
   if (!spec.items) return {covered:null, total:null, basis:spec.basis};
   const executed = new Set(results.filter(r => r.outcome === 'pass' || r.outcome === 'fail').map(r => r.test_id));
@@ -278,7 +278,7 @@ function normalizeTarget(value) {
   return url.href.replace(/\/+$/, '');
 }
 
-export function createTesterInterface({timeoutMs = CALL_TIMEOUT_MS, suite = SUITE, podSpec = POD_SPEC} = {}) {
+export function createTesterInterface({timeoutMs = CALL_TIMEOUT_MS, suite = SUITE, podSpec = POD_SPEC, ownSystemChecks} = {}) {
   const sessions = new SessionStore();
   const lookup = sessionId => {
     if (!isSessionId(sessionId)) throw new TestInterfaceError(400, 'A nonempty string "session_id" is required.', 'tester');
@@ -319,8 +319,11 @@ export function createTesterInterface({timeoutMs = CALL_TIMEOUT_MS, suite = SUIT
           catch (e) { result = e instanceof CommunicationError ? error('communication', e.message) : error('tester', `Test code failed: ${e.message}`); }
           results.push({test_id:test.id, ...result});
         }
+        // Snapshot target code coverage before running isolated own-system probes.
+        const code = await codeCoverage(session.target, body.session_id, timeoutMs);
+        if (ownSystemChecks) results.push(...await ownSystemChecks(session.target));
         const coverage = {
-          code:await codeCoverage(session.target, body.session_id, timeoutMs),
+          code,
           component:podCoverage(podSpec.components, results),
           system:podCoverage(podSpec.acceptance_criteria, results),
           model:podCoverage(podSpec.model, results),
