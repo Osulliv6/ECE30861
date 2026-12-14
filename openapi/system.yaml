@@ -88,6 +88,7 @@ paths:
                 title: {type: string, maxLength: 200, description: 'Title supplied by the author.'}
                 repair_mode: {type: string, enum: [preview, apply], description: 'Preview proposed edits or apply selected IDs. Omitting the mode applies all available edits.'}
                 selected_changes: {type: string, description: 'JSON array of edit IDs from the preview. Required with apply.'}
+                preview_token: {type: string, description: 'Token returned by preview. Required with selected_changes. Bound to the file and repair options and expires on server restart.'}
       responses:
         '200':
           description: Proposed edits or a repaired file, with findings before and after
@@ -218,6 +219,14 @@ components:
         issues_before:
           type: array
           items: {$ref: '#/components/schemas/Issue'}
+        preview_token:
+          type: string
+          pattern: '^[a-f0-9]{64}$'
+          description: Present in preview responses and required to apply selected edits.
+        review_notes_before:
+          type: array
+          description: Optional manual review guidance for the source PDF in preview responses.
+          items: {$ref: '#/components/schemas/PdfReviewNote'}
         issues_after:
           type: array
           description: Findings when the repaired file is analyzed, identical to POST /analyze on it.

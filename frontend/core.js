@@ -87,11 +87,13 @@ export function describeLocation(location) {
 // POST /remediate response (team extension; see README "Remediation"). Validates the repaired
 // file and change list, and that both finding lists satisfy the shared report contract.
 export function parseRepairPreview(data) {
-  if (!data || !Array.isArray(data.changes) || typeof data.message !== 'string' || !data.message.trim()) {
+  if (!data || !Array.isArray(data.changes) || typeof data.message !== 'string' || !data.message.trim() ||
+      typeof data.preview_token !== 'string' || !/^[a-f0-9]{64}$/.test(data.preview_token)) {
     throw new ApiError('The service did not return a complete repair preview.', 'INVALID_RESPONSE');
   }
   validateRepairChanges(data.changes, true);
-  for (const key of ['issues_before','issues_after']) parseReport({issues:data[key], message:data.message, review_notes:key === 'issues_after' ? data.review_notes : undefined});
+  parseReport({issues:data.issues_before, message:data.message, review_notes:data.review_notes_before});
+  parseReport({issues:data.issues_after, message:data.message, review_notes:data.review_notes});
   return data;
 }
 

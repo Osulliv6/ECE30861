@@ -2,7 +2,7 @@ import { API_BASE_URL, REQUEST_TIMEOUT_MS } from './config.js';
 import { ApiError, normalizeBaseUrl, parseFormats, acceptedTypes, validateFile, parseReport, parseRepairPreview, parseRemediation, base64ToBytes, requestJson, describeLocation, reportToCsv } from './core.js';
 import { sampleIssues, sampleClean } from './samples.js';
 const $ = id => document.getElementById(id);
-const state = {base:API_BASE_URL,formats:null,file:null,report:null,busy:false,controller:null,connectionController:null,requestId:0,sample:false,documentName:'',level:'AA',interval:null,repair:null};
+const state = {base:API_BASE_URL,formats:null,file:null,report:null,busy:false,controller:null,connectionController:null,requestId:0,sample:false,documentName:'',level:'AA',interval:null,repair:null,previewToken:null};
 function announce(message) { $('announcer').textContent = message; }
 function showError(element,error) { element.textContent = error.message || String(error); element.hidden = false; }
 function notice(error) {
@@ -12,11 +12,18 @@ function notice(error) {
   $('notice').append(title,body); $('notice').hidden=false; announce(error.message);
 }
 function clearPreview() {
+  state.previewToken = null;
   $('repair-preview').hidden = true;
   $('preview-changes').replaceChildren();
   $('apply-repairs').disabled = true;
 }
-function clearReport() { clearPreview(); state.report=null;state.repair=null;$('repair').hidden=true;state.sample=false;$('report').hidden=true;$('export-button').hidden=true;$('csv-button').hidden=true;$('empty-state').hidden=false;$('notice').hidden=true;$('findings').replaceChildren(); }
+function clearRepair() {
+  state.repair = null;
+  $('repair').hidden = true;
+  $('repair-before').open = false;
+  $('repair-before-findings').replaceChildren();
+}
+function clearReport() { clearPreview();clearRepair();state.report=null;state.sample=false;$('report').hidden=true;$('export-button').hidden=true;$('csv-button').hidden=true;$('empty-state').hidden=false;$('notice').hidden=true;$('findings').replaceChildren(); }
 function refreshButton() {
   $('analyze-button').disabled=$('repair-button').disabled=state.busy || !state.formats || !state.file;
   $('action-hint').textContent=state.busy?'Your document is being processed.':!state.formats?'Connect the analysis service to start a check.':!state.file?'Choose a supported document to start.':'Ready to check. Suggested fixes will appear in the report.';
@@ -27,6 +34,9 @@ function setBusy(busy) {
   document.querySelector('.results-section').setAttribute('aria-busy',String(busy));
   $('cancel-button').hidden=!busy;$('analyze-button').hidden=busy;$('repair-button').hidden=busy;
   ['file-input','remove-file','wcag-level','repair-language','repair-title','sample-issues','sample-clean','connect'].forEach(id=>$(id).disabled=busy);
+  $('decline-repairs').disabled = busy;
+  for (const checkbox of $('preview-changes').querySelectorAll('input')) checkbox.disabled = busy;
+  $('apply-repairs').disabled = busy || !$('preview-changes').querySelector('input:checked');
   $('drop-zone').style.pointerEvents=busy?'none':'';
   if(busy) {
     $('empty-state').hidden=true;const start=Date.now();$('elapsed').textContent='0 seconds elapsed';
@@ -112,8 +122,9 @@ async function submitDocument(mode) {
   if (mode === 'apply' && !selected.length) return;
   if(state.busy)return;$('file-error').hidden=true;
   try { if(!state.formats)throw new ApiError('Connect the service before starting a check.');validateFile(state.file,state.formats); } catch(error){showError($('file-error'),error);return;}
-  clearReport();state.documentName=state.file.name;state.level=$('wcag-level').value;
-  const body=new FormData();body.append('file',state.file,state.file.name);body.append('wcag_level',state.level);
+  $('notice').hidden=true;
+  const context = {name:state.file.name, level:$('wcag-level').value};
+  const body=new FormData();body.append('file',state.file,state.file.name);body.append('wcag_level',context.level);
   if (repair) {
     body.append('repair_mode', mode);
     for (const field of ['language', 'title']) {
@@ -121,6 +132,7 @@ async function submitDocument(mode) {
       if (value) body.append(field, value);
     }
     if (selected) body.append('selected_changes', JSON.stringify(selected));
+    if (selected) body.append('preview_token', state.previewToken || '');
   }
   const id=++state.requestId;state.controller=new AbortController();setBusy(true);announce(mode === 'preview' ? 'Preparing repair preview.' : mode === 'apply' ? 'Applying selected edits.' : 'Check started. Waiting for the service.');
   try {
@@ -130,17 +142,25 @@ async function submitDocument(mode) {
       const preview = parseRepairPreview(data);
       setBusy(false);
       state.controller = null;
-      renderReport({issues:preview.issues_before,message:'Review proposed edits before applying them.'});
+      clearRepair();
+      renderReport({issues:preview.issues_before,message:'Review proposed edits before applying them.',
+        ...(preview.review_notes_before ? {review_notes:preview.review_notes_before} : {})}, context);
+      state.previewToken = preview.preview_token;
       renderPreview(preview.changes);
       return;
     }
     const result=repair?parseRemediation(data):null;
     const report=repair?{issues:result.issues_after,message:result.message,...(result.review_notes?{review_notes:result.review_notes}:{})}:parseReport(data);
     setBusy(false);state.controller=null;
-    // Release the selected upload; reports remain only in page memory.
-    state.file=null;$('file-input').value='';$('file-summary').hidden=true;refreshButton();renderReport(report);
+    clearPreview();clearRepair();renderReport(report, context);
     if(result)renderRepair(result);
-  } catch(error){if(id!==state.requestId)return;setBusy(false);state.controller=null;notice(error);$(repair?'repair-button':'analyze-button').focus();}
+  } catch(error){
+    if(id!==state.requestId)return;
+    setBusy(false);state.controller=null;
+    if (mode === 'apply' && error.code === 'INVALID_SELECTION') clearPreview();
+    notice(error);
+    $(mode === 'apply' && state.previewToken ? 'apply-repairs' : repair ? 'repair-button' : 'analyze-button').focus();
+  }
 }
 function renderPreview(changes) {
   const list = $('preview-changes');
@@ -153,6 +173,7 @@ function renderPreview(changes) {
     checkbox.value = change.id;
     label.append(checkbox, ` WCAG ${change.wcag_criterion} · ${change.description}`);
     item.append(label);
+    if (change.needs_review) addText(label,'span','review','Review');
     if (change.location?.snippet) addText(item,'p','fix',change.location.snippet);
     addText(item,'p','fix',`Before: ${change.before ?? 'None'}`);
     addText(item,'p','fix',`After: ${change.after ?? 'Removed'}`);
@@ -169,9 +190,9 @@ function renderPreview(changes) {
 
 function renderRepair(result){
   state.repair=result;
-  const fixed=result.issues_before.length-result.issues_after.length, n=result.changes.length;
+  const n=result.changes.length;
   $('report-title').textContent=result.issues_after.length?`${result.issues_after.length} ${result.issues_after.length===1?'finding remains':'findings remain'} after repair`:'No supported violations remain after repair';
-  $('repair-summary').textContent=n?`${n} ${n===1?'change was':'changes were'} made. Findings went from ${result.issues_before.length} to ${result.issues_after.length}${fixed>0?` (${fixed} resolved)`:''}. Changes marked “Review” were automatic choices; confirm them in the repaired document.`:`No automatic repairs apply to this document. ${result.issues_after.length?'The remaining findings need manual changes.':''}`;
+  $('repair-summary').textContent=n?`${n} ${n===1?'change was':'changes were'} made. Findings went from ${result.issues_before.length} to ${result.issues_after.length}. Changes marked “Review” were automatic choices; confirm them in the repaired document.`:`No automatic repairs apply to this document. ${result.issues_after.length?'The remaining findings need manual changes.':''}`;
   $('repair-changes').replaceChildren(...result.changes.map(change=>{
     const li=document.createElement('li');
     addText(li,'span','change-criterion',`WCAG ${change.wcag_criterion} · `);
@@ -181,6 +202,13 @@ function renderRepair(result){
     return li;
   }));
   $('download-repaired').textContent=`Download ${result.remediated_file.filename}`;
+  const originalFindings = document.createDocumentFragment();
+  for (const issue of result.issues_before) {
+    const item = addText(originalFindings,'li','',`WCAG ${issue.wcag_criterion} · ${issue.description}`);
+    addText(item,'p','location',describeLocation(issue.location).join('\n'));
+  }
+  $('repair-before').hidden = result.issues_before.length === 0;
+  $('repair-before-findings').replaceChildren(originalFindings);
   $('repair').hidden=false;
   announce(`${n} automatic ${n===1?'repair':'repairs'}. ${result.issues_after.length} findings remain.`);
 }
@@ -195,6 +223,13 @@ $('decline-repairs').addEventListener('click',()=> {
   $('repair-button').focus();
   announce('Proposed edits declined. The original is unchanged.');
 });
+for (const id of ['repair-title','repair-language','wcag-level']) {
+  $(id).addEventListener('input', () => {
+    if (!state.previewToken) return;
+    clearPreview();
+    announce('Repair options changed. Preview repairs again.');
+  });
+}
 $('download-repaired').addEventListener('click',()=>{
   if(!state.repair)return;
   const file=state.repair.remediated_file;
@@ -203,7 +238,7 @@ $('download-repaired').addEventListener('click',()=>{
 });
 $('cancel-button').addEventListener('click',()=>{
   state.requestId++;state.controller?.abort();state.controller=null;setBusy(false);
-  notice(new ApiError('The check was canceled in this browser. No completed report is available.','REQUEST_CANCELED'));$('analyze-button').focus();
+  notice(new ApiError('The request was canceled.','REQUEST_CANCELED'));$('analyze-button').focus();
 });
 $('export-button').addEventListener('click',()=>{
   if(!state.report)return;

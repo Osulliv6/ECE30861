@@ -4,6 +4,8 @@
 
 Run `node scripts/benchmark-html.mjs BASE_URL` against the candidate build. After a confirmed idle interval on Render, add `--cold` to record the first health request separately. The script records three warm calls per fixture and validates report shape for accepted uploads.
 
+Add `--concurrency=3` to submit three simultaneous requests per fixture. The script records caller elapsed time and the server's intake and analysis times when the response includes them.
+
 | Fixture | Expected |
 | --- | --- |
 | 150,000 HTML elements | HTTP 200 and a valid report within 30 seconds |
@@ -34,6 +36,18 @@ Use `fixtures/guidance.html`, `fixtures/documents/course.docx`, `fixtures/docume
 For the two reading-order fixtures, listen using a PDF reader and screen reader. The correct file should read down the left column and then down the right. The mismatched file presents the same visible layout and declares a left-right zigzag tag order. Record which reading order the screen reader actually uses. The automated note is a prompt for this check.
 
 A local dry run confirmed three changes against the analyzer: adjusting the HTML text color cleared 1.4.3, setting the Word table's header row cleared its header finding, and assigning the PDF heading an H2 tag cleared its heading-gap finding. The scan fixture also produced guidance for page 2. The course-material author review and screen-reader check are still pending.
+
+### Browser repair workflow
+
+With the parser dependencies installed, run the browser regression from the repository root.
+
+```sh
+npm install --no-save --no-package-lock playwright
+npx playwright install chromium
+node tests/browser-repair.mjs
+```
+
+Set `CHROMIUM_PATH` to use an existing Chromium executable. The test runs a loopback server and checks upload, analysis, repair-option changes, preview and apply failures, and selective repair download.
 
 ### Own-system coverage on the deployed tester
 

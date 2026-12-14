@@ -46,7 +46,7 @@ The [public system base URL](https://ece30861-ada.onrender.com/) and [tester bas
 | `GET /health` | Returns `{"status":"ok"}`. Render supplies the deployed commit in `X-Release-Commit` when available. |
 | `GET /formats` | Lists supported MIME types and the file-size limit. |
 | `POST /analyze` | Accepts a multipart `file` and optional `wcag_level`, then returns findings or an explicit no-issue result. |
-| `POST /remediate` | Team extension. Accepts the same upload, optional `title`/`language`, and `repair_mode`. Preview returns proposed edits. Apply takes a JSON array of IDs in `selected_changes` and returns the repaired copy plus findings before and after. Use the same file and options for both requests. |
+| `POST /remediate` | Team extension. Accepts the same upload, optional `title`/`language`, and `repair_mode`. Preview returns proposed edits and a `preview_token`. Apply takes that token and a JSON array of IDs in `selected_changes`, then returns the repaired copy and the findings before and after. Use the same file and options for both requests. |
 | `POST /test/setup` | Registers a system test session. |
 | `GET /test/report?session_id=…` | Returns code coverage measured by the target system for that session. |
 

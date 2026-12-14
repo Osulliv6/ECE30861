@@ -22,6 +22,8 @@ export class ParserError extends Error {
 // Results can be considerably larger than their source documents. Spool them
 // privately, with an independent cap so one upload cannot fill the volume.
 const MAX_PARSER_OUTPUT_BYTES = 64 * 1024 * 1024;
+const MAX_CONCURRENT_PARSERS = 4;
+let activeParsers = 0;
 
 async function runParser(python, args, resultPath, timeoutMs, maxOutputBytes, signal) {
   signal?.throwIfAborted();
@@ -79,8 +81,11 @@ async function runParser(python, args, resultPath, timeoutMs, maxOutputBytes, si
 // `command(file, dir)` returns the CLI arguments; `finish(parsed, dir)` reads any output files.
 async function withUpload(bytes, extension, {python = defaultPython, timeoutMs = 25_000, tmpRoot = tmpdir(), maxOutputBytes = MAX_PARSER_OUTPUT_BYTES, signal}, command, finish = parsed => parsed) {
   signal?.throwIfAborted();
-  const dir = await mkdtemp(join(tmpRoot, 'ada-upload-'));
+  if (activeParsers >= MAX_CONCURRENT_PARSERS) throw new ParserError('The service is busy. Please try again shortly.', 'PROCESSING_UNAVAILABLE', 503);
+  activeParsers++;
+  let dir;
   try {
+    dir = await mkdtemp(join(tmpRoot, 'ada-upload-'));
     const file = join(dir, `document${extension}`);
     await writeFile(file, bytes, {mode:0o600});
     const resultPath = join(dir, 'result.json');
@@ -100,7 +105,7 @@ async function withUpload(bytes, extension, {python = defaultPython, timeoutMs =
     }
     return await finish(parsed, dir);
   } finally {
-    await rm(dir, {recursive:true, force:true});
+    try { if (dir) await rm(dir, {recursive:true, force:true}); } finally { activeParsers--; }
   }
 }
 

@@ -130,7 +130,7 @@ test('preview shows structured values and applying a selection edits only the se
   const language = preview.changes.find(change => change.wcag_criterion === '3.1.1');
   assert.deepEqual([language.before, language.after], [null, 'fr']);
   const apply = selected => remediate(BROKEN_HTML, {...request, fields:{
-    ...fields, repair_mode:'apply', selected_changes:JSON.stringify(selected),
+    ...fields, repair_mode:'apply', preview_token:preview.preview_token, selected_changes:JSON.stringify(selected),
   }});
   const applied = parseRemediation(await (await apply([language.id])).json());
   assert.deepEqual(applied.changes, [language]);
@@ -142,6 +142,15 @@ test('preview shows structured values and applying a selection edits only the se
   const stale = await apply(['language-2']);
   assert.equal(stale.status, 400);
   assert.equal((await stale.json()).code, 'INVALID_SELECTION');
+  const changed = await remediate(BROKEN_HTML + ' ', {...request, fields:{
+    ...fields, repair_mode:'apply', preview_token:preview.preview_token, selected_changes:JSON.stringify([language.id]),
+  }});
+  assert.equal(changed.status, 400);
+  assert.equal((await changed.json()).code, 'INVALID_SELECTION');
+  const changedOptions = await remediate(BROKEN_HTML, {...request, fields:{
+    ...fields, language:'en', repair_mode:'apply', preview_token:preview.preview_token, selected_changes:JSON.stringify([language.id]),
+  }});
+  assert.equal(changedOptions.status, 400);
   assert.deepEqual(await readdir(tmpRoot), []);
 });
 
@@ -152,7 +161,7 @@ test('a redundant "image of" phrase can be previewed and removed from alternativ
   assert.deepEqual(preview.changes.map(c => [c.id, c.wcag_criterion, c.before, c.after, c.needs_review]),
     [['alt-text-1', '1.1.1', 'Image of a circuit board', 'A circuit board', true]]);
   assert.deepEqual(criteria(preview.issues_before), ['1.1.1']);
-  const response = await remediate(html, {...request, fields:{repair_mode:'apply', selected_changes:JSON.stringify(['alt-text-1'])}});
+  const response = await remediate(html, {...request, fields:{repair_mode:'apply', preview_token:preview.preview_token, selected_changes:JSON.stringify(['alt-text-1'])}});
   assert.equal(response.status, 200);
   const applied = parseRemediation(await response.json());
   assert.deepEqual(applied.issues_after, []);

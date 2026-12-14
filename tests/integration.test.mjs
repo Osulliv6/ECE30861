@@ -278,6 +278,61 @@ test('aborting an active parser removes the private upload directory', {timeout:
   assert.deepEqual(await readdir(uploadRoot), []);
 });
 
+test('parser admission limits concurrent jobs and releases slots after cancellation', {timeout:8000}, async () => {
+  const slowParser = join(scratch, 'admission-slow.sh');
+  const uploadRoot = await mkdtemp(join(scratch, 'admission-'));
+  await writeFile(slowParser, '#!/bin/sh\nexec sleep 20\n', {mode:0o700});
+  const controllers = Array.from({length:4}, () => new AbortController());
+  const jobs = controllers.map(controller => parseUpload(Buffer.from('Course schedule'), '.txt', {
+    python:slowParser, tmpRoot:uploadRoot, signal:controller.signal,
+  }));
+  const results = Promise.allSettled(jobs);
+  try {
+    const until = Date.now() + 2000;
+    while ((await readdir(uploadRoot)).length < 4) {
+      assert.ok(Date.now() < until, 'four parser jobs did not start');
+      await delay(20);
+    }
+    await assert.rejects(parseUpload(Buffer.from('Course schedule'), '.txt', {python:slowParser, tmpRoot:uploadRoot}),
+      {code:'PROCESSING_UNAVAILABLE', status:503});
+  } finally {
+    controllers.forEach(controller => controller.abort());
+    await results;
+  }
+  assert.deepEqual(await readdir(uploadRoot), []);
+  const parsed = await parseUpload(Buffer.from('Course schedule'), '.txt', {tmpRoot:uploadRoot});
+  assert.ok(parsed.elements.length);
+});
+
+test('disconnecting a repair request cancels the parser and removes its upload', {timeout:8000}, async () => {
+  const marker = join(scratch, 'repair-started');
+  const slowParser = join(scratch, 'repair-slow.sh');
+  const uploadRoot = await mkdtemp(join(scratch, 'repair-abort-'));
+  await writeFile(slowParser, `#!/bin/sh\ntouch "${marker}"\nexec sleep 20\n`, {mode:0o700});
+  const target = await start({parserOptions:{python:slowParser, tmpRoot:uploadRoot}});
+  const form = new FormData();
+  form.append('file', new Blob(['Course schedule'], {type:'text/plain'}), 'notes.txt');
+  form.append('repair_mode', 'preview');
+  const controller = new AbortController();
+  const request = fetch(`${target}/remediate`, {method:'POST', body:form, signal:controller.signal});
+  const aborted = assert.rejects(request, {name:'AbortError'});
+  try {
+    const until = Date.now() + 3000;
+    while (!(await readdir(scratch)).includes('repair-started')) {
+      assert.ok(Date.now() < until, 'repair parser did not start');
+      await delay(20);
+    }
+  } finally {
+    controller.abort();
+    await aborted;
+  }
+  const until = Date.now() + 3000;
+  while ((await readdir(uploadRoot)).length) {
+    assert.ok(Date.now() < until, 'repair upload was not cleaned up');
+    await delay(20);
+  }
+});
+
 test('oversized and malformed uploads are rejected with stable JSON errors', async () => {
   const atLimit = await upload(base, Buffer.alloc(10*1024*1024, 0x61), {type:'text/plain', name:'at-limit.txt'});
   assert.equal(atLimit.status, 200);
