@@ -34,3 +34,15 @@ Use `fixtures/guidance.html`, `fixtures/documents/course.docx`, `fixtures/docume
 For the two reading-order fixtures, listen using a PDF reader and screen reader. The correct file should read down the left column and then down the right. The mismatched file presents the same visible layout and declares a left-right zigzag tag order. Record which reading order the screen reader actually uses. The automated note is a prompt for this check.
 
 A local dry run confirmed three changes against the analyzer: adjusting the HTML text color cleared 1.4.3, setting the Word table's header row cleared its header finding, and assigning the PDF heading an H2 tag cleared its heading-gap finding. The scan fixture also produced guidance for page 2. The course-material author review and screen-reader check are still pending.
+
+### Own-system coverage on the deployed tester
+
+The shared suite runs T-01 through T-21 for both systems. When the target
+matches the service URL configured through Render, the tester also starts
+loopback-only instances of the same code and sends one synthetic upload
+to each. OWN-01 makes the parser unavailable in the isolated instance
+and checks for a structured 503 without partial findings. OWN-02 inspects
+private temporary directories after a successful upload and the controlled
+failure. These cases cover AC-09, AC-10, and the processing-failure model
+outcome. Code coverage is collected from the target before these isolated
+checks. Peer runs exclude both cases entirely.

@@ -6,6 +6,7 @@ import { analyze, EngineError } from './engine/index.mjs';
 import { parseUpload, remediateUpload, ParserError } from './accessibility-parser/integration.mjs';
 import { createSystemInterface, TestInterfaceError } from './testing/system.mjs';
 import { createTesterInterface } from './testing/tester.mjs';
+import { runOwnSystemChecks } from './testing/own-system-checks.mjs';
 
 const moduleDir = dirname(fileURLToPath(import.meta.url));
 const frontendRoot = resolve(moduleDir, 'frontend');
@@ -224,9 +225,16 @@ function logRequest(log, req, res, path, started) {
 }
 
 // testerOptions: {timeoutMs} for calls the tester makes to a target system. log: receives each log line.
-export function createServer({release = process.env.RENDER_GIT_COMMIT, allowedOrigins = (process.env.CORS_ORIGINS || 'http://127.0.0.1:3086,http://localhost:3086').split(','), parserOptions = {}, testerOptions = {}, log = line => console.log(line)} = {}) {
+export function createServer({release = process.env.RENDER_GIT_COMMIT, allowedOrigins = (process.env.CORS_ORIGINS || 'http://127.0.0.1:3086,http://localhost:3086').split(','), parserOptions = {}, testerOptions = {}, ownSystemUrl = process.env.RENDER_EXTERNAL_URL, log = line => console.log(line)} = {}) {
   const releaseHeaders = /^[0-9a-f]{40}$/i.test(release ?? '') ? {'X-Release-Commit':release} : {};
-  const testApi = {system:createSystemInterface(), tester:createTesterInterface(testerOptions)};
+  const selfUrl = ownSystemUrl?.replace(/\/+$/, '');
+  let activeChecks;
+  const ownSystemChecks = async target => {
+    if (!selfUrl || target !== selfUrl) return [];
+    activeChecks ??= runOwnSystemChecks(createServer, parserOptions).finally(() => { activeChecks = undefined; });
+    return activeChecks;
+  };
+  const testApi = {system:createSystemInterface(), tester:createTesterInterface({...testerOptions, ownSystemChecks})};
   return http.createServer(async (req,res) => {
     const started = performance.now();
     logRequest(log, req, res, new URL(req.url,'http://localhost').pathname, started);

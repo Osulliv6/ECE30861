@@ -10,15 +10,15 @@
     }
   },
   "model": {
-    "basis": "Pod F workflow model, section 3.2: externally observable completed, invalid-input, and processing-failure outcomes exercised by mapped tests. Internal transitions are not observable via the common API; tests with pass or fail outcomes count as exercised.",
+    "basis": "Pod F workflow model, section 3.2: externally observable completed, invalid-input, and processing-failure outcomes exercised by mapped tests. The processing-failure outcome is exercised only by an isolated instance of this release during own-system runs; tests with pass or fail outcomes count as exercised.",
     "items": {
       "completed": ["T-03", "T-06", "T-07", "T-08"],
       "invalid_input_error": ["T-09", "T-10", "T-11", "T-12", "T-13"],
-      "processing_failure": []
+      "processing_failure": ["OWN-01"]
     }
   },
   "acceptance_criteria": {
-    "basis": "Pod Intra-Pod Specification, Section 4; mapped tester cases exercise aspects of each criterion, not necessarily all its requirements. AC-11 checks only this tester's HTTPS connection, not every client. Pass or fail outcomes count as exercised; skipped and error outcomes do not.",
+    "basis": "Pod Intra-Pod Specification, Section 4; mapped tester cases exercise aspects of each criterion, not necessarily all its requirements. AC-11 checks only this tester's HTTPS connection, not every client. Own-system runs exercise AC-09 and AC-10 on isolated instances of this release. Pass or fail outcomes count as exercised; skipped and error outcomes do not.",
     "items": {
       "AC-01": ["T-03", "T-04", "T-06", "T-07", "T-08", "T-14", "T-15", "T-17", "T-18"],
       "AC-02": ["T-02", "T-09"],
@@ -28,8 +28,8 @@
       "AC-06": ["T-03", "T-04", "T-07", "T-14", "T-15", "T-18"],
       "AC-07": ["T-03", "T-04", "T-06", "T-07", "T-08", "T-14", "T-15", "T-17", "T-18"],
       "AC-08": ["T-06"],
-      "AC-09": [],
-      "AC-10": [],
+      "AC-09": ["OWN-01"],
+      "AC-10": ["OWN-02"],
       "AC-11": ["T-20"],
       "AC-12": ["T-16", "T-19", "T-21"],
       "AC-13": ["T-01", "T-02", "T-03", "T-04", "T-05", "T-06", "T-07", "T-08", "T-09", "T-10", "T-11", "T-12", "T-13", "T-14", "T-15", "T-16", "T-17", "T-18", "T-19", "T-21"]
