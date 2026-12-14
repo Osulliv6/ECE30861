@@ -22,13 +22,15 @@ flowchart LR
 - `server.mjs` serves the browser UI, validates uploads and routes requests. `accessibility-parser/integration.mjs` invokes Python, bounds runtime and result size, and cleans up temporary files.
 - The parser uses Beautiful Soup, cssselect2, python-docx and PyMuPDF, with dependency ranges in `accessibility-parser/requirements.txt`. The Docker image provides Node 22, Debian Python and local Tesseract English data. OCR classifies likely scans for review. PDF tagging and full reading-order verification require author review.
 - `engine/index.mjs` filters findings by the WCAG level and returns the report. `testing/` registers sessions, records verdicts and reports mapped evidence plus measured Node code coverage.
-- `openapi/system.yaml` defines the system and team repair extension. `openapi/tester.yaml` defines the tester. A preview is a fresh upload, and an apply request sends the same source and selected edit IDs. Session reports are held in process memory.
+- `openapi/system.yaml` defines the system and team repair extension. `openapi/tester.yaml` defines the tester. An apply request sends the same source and options, the preview token, and the selected edit IDs. Preview tokens expire on server restart. Session reports are held in process memory.
 
 ## Deploy and inspect
 
 Build with `docker build -t ada-service .`, start with `docker run --rm -p 8080:8080 ada-service`, and check with `./scripts/smoke-test.sh http://127.0.0.1:8080`. Render builds the repository Dockerfile and exposes public HTTPS. On a change to main, check the Render Deploys page and compare the startup log's `commit` value with the GitHub revision. Local development uses `npm start` after installing the Python dependencies. Set `PYTHON` to the virtualenv interpreter if needed.
 
 Use [live health](https://ece30861-ada.onrender.com/health) and [formats](https://ece30861-ada.onrender.com/formats) for basic checks. Use Render Logs for per-request duration, HTTP status, parser error code and tester outcome counts. A 422 identifies an input the system could not evaluate. A 503 records a processing failure. Compare warm and cold timings separately. See [verification recipes](../tests/PHASE6_REVIEW.md).
+
+On Render the tester accepts its own service URL. Set `TESTER_ALLOWED_TARGETS` to the comma-separated base URLs of approved peer systems before running cross-team tests. On other hosts, set the variable explicitly to enable the allowlist. Use a dedicated test instance without unrelated traffic when collecting coverage for a release.
 
 | Limit | Enforcement and evidence |
 |---|---|

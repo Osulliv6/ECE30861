@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, extname, resolve, sep } from 'node:path';
@@ -10,6 +11,7 @@ import { runOwnSystemChecks } from './testing/own-system-checks.mjs';
 
 const moduleDir = dirname(fileURLToPath(import.meta.url));
 const frontendRoot = resolve(moduleDir, 'frontend');
+const previewKey = randomBytes(32);
 // Cross-team tester treats 10 MB as 10 MiB (10 * 1,048,576 bytes).
 export const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 const mime = {'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.json':'application/json'};
@@ -79,7 +81,7 @@ async function readUpload(req, res) {
   const parts = parseMultipart(await readBody(req,MAX_FILE_SIZE_BYTES + 16_384),req.headers['content-type']);
   const file = parts.find(part=>part.name === 'file' && part.filename !== undefined);
   const field = name => parts.find(part=>part.name === name && part.filename === undefined)?.data.toString('utf8');
-  const fields = {level:field('wcag_level') || 'AA', language:field('language'), title:field('title'), mode:field('repair_mode'), selection:field('selected_changes')};
+  const fields = {level:field('wcag_level') || 'AA', language:field('language'), title:field('title'), mode:field('repair_mode'), selection:field('selected_changes'), previewToken:field('preview_token')};
   if (!file) return failure(res,400,'MISSING_FILE','Submit one file in the "file" field.');
   if (!file.data.length) return failure(res,422,'UNPROCESSABLE_FILE','The file is empty.');
   if (file.data.length > MAX_FILE_SIZE_BYTES) return failure(res,413,'FILE_TOO_LARGE','The file exceeds the 10 MB service limit.');
@@ -146,9 +148,18 @@ function remediatedName(filename, ext) {
 // POST /remediate: repairs what can be repaired safely and returns the repaired file
 // (base64), the list of changes, and the findings before and after (re-analyzed by the engine).
 async function remediateRequest(req, res, parserOptions) {
+  const started = performance.now();
+  let processingStarted;
+  res.logFields = {upload_stage:'intake'};
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  res.once('close', cancel);
   try {
     const upload = await readUpload(req,res);
     if (!upload) return;
+    processingStarted = performance.now();
+    res.logFields = {upload_stage:'processing', upload_bytes:upload.file.data.length, format:upload.type,
+      intake_ms:Math.round(processingStarted - started)};
     const {language, title, level, mode, selection} = upload.fields;
     const preview = mode === 'preview';
     if (mode !== undefined && !['preview', 'apply'].includes(mode)) return failure(res,400,'INVALID_REPAIR_MODE','repair_mode must be preview or apply.');
@@ -167,10 +178,23 @@ async function remediateRequest(req, res, parserOptions) {
     const cleanTitle = title?.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
     if (cleanTitle !== undefined && cleanTitle.length > TITLE_MAX_LENGTH) return failure(res,400,'INVALID_TITLE',`title must be at most ${TITLE_MAX_LENGTH} characters.`);
     const {ext} = FORMATS[upload.type];
-    const result = await remediateUpload(upload.file.data, ext, {language:language?.trim() || undefined, title:cleanTitle || undefined, level, selected, preview}, parserOptions);
+    const options = {language:language?.trim() || undefined, title:cleanTitle || undefined, level};
+    const token = preview || selected !== undefined
+      ? createHmac('sha256', previewKey).update(JSON.stringify([upload.type, options])).update(upload.file.data).digest('hex')
+      : undefined;
+    if (selected !== undefined) {
+      const given = upload.fields.previewToken;
+      if (!given || !/^[a-f0-9]{64}$/.test(given) || !timingSafeEqual(Buffer.from(given), Buffer.from(token))) {
+        setAnalysisTiming(res, processingStarted);
+        return failure(res,400,'INVALID_SELECTION','The document or repair options changed. Preview repairs again.');
+      }
+    }
+    const result = await remediateUpload(upload.file.data, ext, {...options, selected, preview}, {...parserOptions, signal:controller.signal});
     const before = analyze(result.before,{wcagLevel:level}), after = analyze(result.after,{wcagLevel:level});
-    res.logFields = {changes:result.changes.length, issues_before:before.issues.length, issues_after:after.issues.length};
+    res.logFields = {...res.logFields, changes:result.changes.length, issues_before:before.issues.length, issues_after:after.issues.length};
+    setAnalysisTiming(res, processingStarted);
     return sendJson(res,200,{
+      ...(preview ? {preview_token:token, ...(before.review_notes ? {review_notes_before:before.review_notes} : {})} : {}),
       ...(preview ? {} : {remediated_file:{filename:remediatedName(upload.file.filename, ext), mime_type:upload.type, size_bytes:result.bytes.length, content_base64:result.bytes.toString('base64')}}),
       changes:result.changes,
       issues_before:before.issues,
@@ -178,7 +202,10 @@ async function remediateRequest(req, res, parserOptions) {
       ...(after.review_notes ? {review_notes:after.review_notes} : {}),
       message:preview ? 'Review the proposed edits and select which changes to apply.' : REMEDIATION_MESSAGE,
     });
-  } catch (error) { return uploadFailure(res,error); }
+  } catch (error) {
+    if (processingStarted !== undefined) setAnalysisTiming(res, processingStarted);
+    return uploadFailure(res,error);
+  } finally { res.off('close', cancel); }
 }
 
 // Cross-team testing interface: errors use {message, source} as the course spec requires.
@@ -234,7 +261,11 @@ export function createServer({release = process.env.RENDER_GIT_COMMIT, allowedOr
     activeChecks ??= runOwnSystemChecks(createServer, parserOptions).finally(() => { activeChecks = undefined; });
     return activeChecks;
   };
-  const testApi = {system:createSystemInterface(), tester:createTesterInterface({...testerOptions, ownSystemChecks})};
+  const configuredTargets = process.env.TESTER_ALLOWED_TARGETS;
+  const allowedTargets = configuredTargets !== undefined || process.env.RENDER_EXTERNAL_URL
+    ? [selfUrl, ...(configuredTargets || '').split(',').map(target => target.trim())].filter(Boolean)
+    : undefined;
+  const testApi = {system:createSystemInterface(), tester:createTesterInterface({allowedTargets, ...testerOptions, ownSystemChecks})};
   return http.createServer(async (req,res) => {
     const started = performance.now();
     logRequest(log, req, res, new URL(req.url,'http://localhost').pathname, started);

@@ -134,6 +134,15 @@ test('tester setup validates target_url and forwards or explains system setup fa
   assert.equal((await r.json()).source, 'communication');
 });
 
+test('tester setup permits only registered targets when an allowlist is configured', async () => {
+  const tester = await listen(createServer({testerOptions:{allowedTargets:[base + '/']}}));
+  const denied = await post(`${tester}/tester/test/setup`, {target_url:tester});
+  assert.equal(denied.status, 403);
+  assert.equal((await denied.json()).source, 'tester');
+  const approved = await post(`${tester}/tester/test/setup`, {target_url:base});
+  assert.equal(approved.status, 201);
+});
+
 test('tester records system errors, failed expectations, timeouts, and unsupported formats per test', async () => {
   const target = await fakeTarget({
     '/test/setup':setupOk,

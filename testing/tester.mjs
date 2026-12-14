@@ -278,8 +278,9 @@ function normalizeTarget(value) {
   return url.href.replace(/\/+$/, '');
 }
 
-export function createTesterInterface({timeoutMs = CALL_TIMEOUT_MS, suite = SUITE, podSpec = POD_SPEC, ownSystemChecks} = {}) {
+export function createTesterInterface({timeoutMs = CALL_TIMEOUT_MS, suite = SUITE, podSpec = POD_SPEC, ownSystemChecks, allowedTargets} = {}) {
   const sessions = new SessionStore();
+  const approvedTargets = allowedTargets && new Set(allowedTargets.map(normalizeTarget));
   const lookup = sessionId => {
     if (!isSessionId(sessionId)) throw new TestInterfaceError(400, 'A nonempty string "session_id" is required.', 'tester');
     const session = sessions.get(sessionId);
@@ -290,6 +291,9 @@ export function createTesterInterface({timeoutMs = CALL_TIMEOUT_MS, suite = SUIT
     async setup(body) {
       if (!body || typeof body !== 'object' || Array.isArray(body) || typeof body.target_url !== 'string') throw new TestInterfaceError(400, 'Request body must include a string "target_url".', 'tester');
       const target = normalizeTarget(body.target_url), sessionId = randomUUID();
+      if (approvedTargets && !approvedTargets.has(target)) {
+        throw new TestInterfaceError(403, 'This target is not registered for the course tester.', 'tester');
+      }
       let response;
       try {
         response = await fetch(`${target}/test/setup`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({session_id:sessionId, setup:{}}), signal:AbortSignal.timeout(timeoutMs), redirect:'error'});

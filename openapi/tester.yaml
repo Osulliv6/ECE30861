@@ -36,6 +36,11 @@ paths:
                 required: [session_id]
                 properties:
                   session_id: {type: string, minLength: 1}
+        '403':
+          description: The target is outside the configured tester allowlist.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorBody'}
         default:
           description: Setup failed; a system setup error is forwarded with its status, message, and source
           content:
